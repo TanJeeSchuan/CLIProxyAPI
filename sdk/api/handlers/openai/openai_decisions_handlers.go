@@ -1,12 +1,15 @@
 package openai
 
 import (
+	"context"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
@@ -48,7 +51,7 @@ func (h *OpenAIAPIHandler) Decisions(c *gin.Context) {
 	c.Header("Content-Type", "application/json")
 	ctx, cancel := h.GetContextWithCancel(h, c, c.Request.Context())
 	stopKeepAlive := h.StartNonStreamingKeepAlive(c, ctx)
-	resp, headers, errMsg := h.ExecuteWithAuthManager(ctx, translator.FormatOpenAIDecisions.String(), strings.TrimSpace(model.String()), raw, "")
+	resp, headers, errMsg := h.executeDecisions(ctx, strings.TrimSpace(model.String()), raw)
 	stopKeepAlive()
 	if errMsg != nil {
 		h.WriteErrorResponse(c, errMsg)
@@ -58,4 +61,21 @@ func (h *OpenAIAPIHandler) Decisions(c *gin.Context) {
 	handlers.WriteUpstreamHeaders(c.Writer.Header(), headers)
 	c.Data(http.StatusOK, "application/json", resp)
 	cancel(nil)
+}
+
+// executeDecisions prefers the opt-in Codex pass-through for models it serves.
+func (h *OpenAIAPIHandler) executeDecisions(ctx context.Context, model string, raw []byte) ([]byte, http.Header, *interfaces.ErrorMessage) {
+	format := translator.FormatOpenAIDecisions.String()
+	if h.AuthManager.HomeEnabled() || !slices.Contains(h.AuthManager.DecisionsProvidersForModel(model), "codex") {
+		return h.ExecuteWithAuthManager(ctx, format, model, raw, "")
+	}
+	resp, errMsg := h.ExecuteProtocolWithAuthManager(ctx, handlers.ProtocolExecutionRequest{
+		EntryProtocol:  format,
+		ExitProtocol:   format,
+		ForcedProvider: "codex",
+		Model:          model,
+		Body:           raw,
+		Path:           "/v1/decisions",
+	})
+	return resp.Body, resp.Headers, errMsg
 }
