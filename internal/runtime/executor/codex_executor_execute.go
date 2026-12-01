@@ -104,6 +104,9 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	if opts.Alt == "responses/compact" {
 		return e.executeCompact(ctx, auth, req, opts)
 	}
+	if isCodexOpenAIDecisionsRequest(opts) {
+		return e.executeOpenAIDecisions(ctx, auth, req, opts)
+	}
 	if isCodexOpenAIImageRequest(opts) {
 		if errExpand := helps.ExpandRecognizedResponsesCompactionCapsules(&req, &opts); errExpand != nil {
 			return resp, statusErr{code: http.StatusBadRequest, msg: errExpand.Error()}
