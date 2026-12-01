@@ -151,6 +151,9 @@ func (e *CodexExecutor) executeTurn(ctx context.Context, auth *cliproxyauth.Auth
 	if opts.Alt == "responses/compact" {
 		return e.executeCompact(ctx, auth, req, opts)
 	}
+	if isCodexOpenAIDecisionsRequest(opts) {
+		return e.executeOpenAIDecisions(ctx, auth, req, opts)
+	}
 	if isCodexOpenAIImageRequest(opts) {
 		if errExpand := helps.ExpandRecognizedResponsesCompactionCapsulesWithContext(ctx, &req, &opts, e.Identifier()); errExpand != nil {
 			return resp, compactionExpandError(errExpand)
