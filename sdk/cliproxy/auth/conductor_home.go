@@ -1649,6 +1649,10 @@ func (m *Manager) pickHomeDispatchSelection(ctx context.Context, model string, o
 		}
 	}
 	if decisions {
+		if logicalProvider == "codex" && !m.runtimeConfigSnapshot().Decisions.Enabled {
+			endScope()
+			return nil, &Error{Code: "unsupported_endpoint", Message: "Decisions pass-through is disabled for Codex", HTTPStatus: http.StatusNotFound}
+		}
 		info := dispatch.ModelInfo
 		// Older Home versions confirm Copilot Decisions with matching model info alone.
 		confirmed := logicalProvider == copilot.Provider

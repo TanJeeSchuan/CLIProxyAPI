@@ -69,6 +69,9 @@ type SDKConfig struct {
 	//     sent it and do not inject it otherwise; on /v1/images/generations and /v1/images/edits behave like "chat".
 	DisableImageGeneration DisableImageGenerationMode `yaml:"disable-image-generation" json:"disable-image-generation"`
 
+	// Decisions configures the opt-in /v1/decisions pass-through.
+	Decisions DecisionsConfig `yaml:"decisions" json:"decisions"`
+
 	// GPTImage2BaseModel sets the base (mainline) model used by the legacy hosted
 	// image_generation tool path when a Codex image request is not proxied directly
 	// through the Image API.

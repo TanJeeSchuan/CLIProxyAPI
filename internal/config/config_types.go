@@ -567,6 +567,12 @@ type PprofConfig struct {
 	Addr string `yaml:"addr" json:"addr"`
 }
 
+// DecisionsConfig controls the opt-in POST /v1/decisions pass-through.
+type DecisionsConfig struct {
+	// Enabled serves /v1/decisions through Codex auths for models they serve.
+	Enabled bool `yaml:"enabled" json:"enabled"`
+}
+
 // DiscoveryInterfacesConfig specifies interface inclusion and exclusion rules.
 type DiscoveryInterfacesConfig struct {
 	Include []string `yaml:"include" json:"include"`

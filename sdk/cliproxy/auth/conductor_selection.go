@@ -108,9 +108,11 @@ func isBuiltInSelector(selector Selector) bool {
 
 type requiredAuthKindContextKey struct{}
 type credentialPolicyContextKey struct{}
+type codexDecisionsContextKey struct{}
 
 type authSelectionEligibility struct {
 	decisions                 bool
+	codexDecisions            bool
 	requiredKind              string
 	credentialPolicy          string
 	disallowFreeAuth          bool
@@ -178,6 +180,9 @@ func authSelectionEligibilityForRequest(ctx context.Context, opts cliproxyexecut
 	if ctx != nil {
 		eligibility.requiredKind, _ = ctx.Value(requiredAuthKindContextKey{}).(string)
 		eligibility.credentialPolicy, _ = ctx.Value(credentialPolicyContextKey{}).(string)
+		if eligibility.decisions {
+			eligibility.codexDecisions, _ = ctx.Value(codexDecisionsContextKey{}).(bool)
+		}
 	}
 	return eligibility
 }
@@ -208,6 +213,10 @@ func (e authSelectionEligibility) allows(auth *Auth, model string) bool {
 	if e.disallowsForImageGeneration(auth) {
 		return false
 	}
+	if e.decisions && strings.EqualFold(strings.TrimSpace(auth.Provider), "codex") {
+		// The opt-in pass-through can use any model registered for the Codex auth.
+		return e.codexDecisions
+	}
 	return auth.allowsModelProtocol(model, e.decisions)
 }
 
@@ -217,7 +226,7 @@ func (m *Manager) DecisionsProvidersForModel(model string) []string {
 		return nil
 	}
 	reg := registry.GetGlobalRegistry()
-	eligibility := authSelectionEligibilityForRequest(nil, cliproxyexecutor.Options{SourceFormat: translator.FormatOpenAIDecisions})
+	eligibility := authSelectionEligibility{decisions: true, codexDecisions: m.runtimeConfigSnapshot().Decisions.Enabled}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var providers []string
