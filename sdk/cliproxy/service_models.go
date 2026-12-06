@@ -1017,6 +1017,7 @@ func buildOpenAICompatibilityConfigModels(compat *config.OpenAICompatibility) []
 			info.ExplicitInputModalities = true
 		}
 		info.Thinking = modelconfig.NormalizeThinkingSupport(thinkingSupport)
+		info.SupportsDecisions = model.Decisions
 		info.SupportedInputModalities = normalizeCompatConfigModalities(model.InputModalities)
 		info.SupportedOutputModalities = normalizeCompatConfigModalities(model.OutputModalities)
 		models = append(models, info)

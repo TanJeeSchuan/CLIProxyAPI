@@ -249,16 +249,17 @@ func (d *copilotDecisionsDispatcher) RPopAuth(_ context.Context, model, _ string
 	return []byte(d.reply), nil
 }
 
-func TestHomeDecisionsRejectsOpenAICompatibleExecutor(t *testing.T) {
+func TestHomeDecisionsOpenAICompatibleExecutor(t *testing.T) {
 	const model = "partner-upstream"
 	cfg := &config.Config{Home: config.HomeConfig{Enabled: true}}
 	for _, tc := range []struct {
-		name, field string
-		wantStatus  int
+		name, field  string
+		wantUpstream bool
+		wantStatus   int
 	}{
-		{"stale declaration", `,"supports_decisions":true`, http.StatusNotFound},
-		{"disabled", `,"supports_decisions":false`, http.StatusBadGateway},
-		{"old reply", "", http.StatusBadGateway},
+		{"enabled", `,"supports_decisions":true`, true, http.StatusOK},
+		{"disabled", `,"supports_decisions":false`, false, http.StatusBadGateway},
+		{"old reply", "", false, http.StatusBadGateway},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := cliproxyauth.NewManager(nil, nil, nil)
@@ -269,12 +270,30 @@ func TestHomeDecisionsRejectsOpenAICompatibleExecutor(t *testing.T) {
 				"auth":{"id":"partner-key","provider":"openai-compatible-partner","attributes":{"base_url":"https://partner.test/v1","api_key":"fixture"}},
 				"model_info":{"id":%q%s}}`, model, model, tc.field)}
 			m.PublishHomeDispatch(d, executionregistry.New(), 1)
+			var gotPath string
 			ctx := context.WithValue(t.Context(), "cliproxy.roundtripper", roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				t.Errorf("unexpected upstream request %s", req.URL.Path)
-				return nil, fmt.Errorf("unexpected upstream request")
+				if !tc.wantUpstream {
+					t.Errorf("unexpected upstream request %s", req.URL.Path)
+					return nil, fmt.Errorf("unexpected upstream request")
+				}
+				gotPath = req.URL.Path
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"answers":[]}`)),
+				}, nil
 			}))
 			req := cliproxyexecutor.Request{Model: "ticket-router", Payload: []byte(`{"model":"ticket-router","input":"urgent?","questions":[{"type":"predicate"}]}`)}
 			_, err := m.Execute(ctx, []string{"home"}, req, cliproxyexecutor.Options{SourceFormat: tr.FormatOpenAIDecisions})
+			if tc.wantUpstream {
+				if err != nil {
+					t.Fatalf("Execute() error = %v, want nil", err)
+				}
+				if gotPath != "/v1/decisions" {
+					t.Fatalf("upstream path = %q, want /v1/decisions", gotPath)
+				}
+				return
+			}
 			if status := clienterror.HTTPStatusFromError(err); status != tc.wantStatus {
 				t.Fatalf("HTTP %d, want %d: %v", status, tc.wantStatus, err)
 			}

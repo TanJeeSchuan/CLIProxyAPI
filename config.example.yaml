@@ -1091,6 +1091,7 @@ upstream:
 #       disabled: false # optional: set to true to disable this provider without removing it
 #       prefix: "test" # optional: require calls like "test/kimi-k2" to target this provider's credentials
 #       base-url: "https://openrouter.ai/api/v1" # The base URL of the provider.
+#       decisions-url: "https://openrouter.ai/api/v1/decisions" # optional: override upstream URL for POST /v1/decisions (default: <base-url>/decisions)
 #       support-prompt-cache-key: false # optional: derive prompt_cache_key for requests from all input protocols
 #       disable-cooling: false # optional provider override: true disables cooling, false enables it; omit to inherit global
 #       request-retry: 3 # optional per-provider override; 0 disables additional rounds; omit or set < 0 to inherit global
@@ -1122,6 +1123,7 @@ upstream:
 #           display-name: "Kimi K2"         # optional catalog display name
 #           max-context-length: 1048576    # optional: override Codex client context window metadata
 #           image: false                   # optional: set true to allow this model on /v1/images/generations and /v1/images/edits (not chat/responses image input)
+#           decisions: false               # optional: set true to allow this model on POST /v1/decisions
 #           input-modalities: [text, image] # optional: declare /v1/chat/completions and /v1/responses multimodal input for Codex clients. Use [text] for upstreams that reject multimodal tool result content.
 #           output-modalities: [text]       # optional: declare output modalities when known
 #           is-compat: false                # optional: preserve Claude thinking blocks for compatible upstreams
