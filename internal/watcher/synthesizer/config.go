@@ -398,6 +398,9 @@ func (s *ConfigSynthesizer) synthesizeOpenAICompat(ctx *SynthesisContext) []Conf
 			if key != "" {
 				attrs["api_key"] = key
 			}
+			if decisionsURL := strings.TrimSpace(compat.DecisionsURL); decisionsURL != "" {
+				attrs["decisions_url"] = decisionsURL
+			}
 			if hash := diff.ComputeOpenAICompatModelsHash(compat.Models); hash != "" {
 				attrs["models_hash"] = hash
 			}
@@ -448,6 +451,9 @@ func (s *ConfigSynthesizer) synthesizeOpenAICompat(ctx *SynthesisContext) []Conf
 			}
 			if hash := diff.ComputeOpenAICompatModelsHash(compat.Models); hash != "" {
 				attrs["models_hash"] = hash
+			}
+			if decisionsURL := strings.TrimSpace(compat.DecisionsURL); decisionsURL != "" {
+				attrs["decisions_url"] = decisionsURL
 			}
 			addConfigHeadersToAttrs(compat.Headers, attrs)
 			a := &coreauth.Auth{
