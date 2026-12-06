@@ -305,6 +305,16 @@ func (h *BaseAPIHandler) validateImageOnlyModel(modelName string, allowImageMode
 	return nil
 }
 
+// IsImageOnlyModel reports whether model is restricted to /v1/images/* endpoints.
+func IsImageOnlyModel(model string) bool {
+	return isOpenAIImageOnlyModel(model)
+}
+
+// IsSpeechOnlyModel reports whether model is restricted to /v1/audio/speech and /v1/tts.
+func IsSpeechOnlyModel(model string) bool {
+	return isXAISpeechOnlyModel(model)
+}
+
 func isOpenAIImageOnlyModel(model string) bool {
 	switch strings.ToLower(strings.TrimSpace(routeModelBaseName(model))) {
 	case "gpt-image-1.5", "gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.5", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst", "gpt-image-2.6", "grok-imagine-image", "grok-imagine-image-quality", "grok-imagine-image-2.0":
