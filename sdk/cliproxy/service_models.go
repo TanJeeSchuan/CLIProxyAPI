@@ -169,6 +169,11 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 			break
 		}
 
+		if catalog := a.ActiveCodexCatalog(); catalog != nil {
+			models = catalog.Models()
+			break
+		}
+
 		models = coreauth.CodexModelsForPlan(a.Attributes["plan_type"],
 			registry.GetCodexProModels, registry.GetCodexPlusModels, registry.GetCodexTeamModels, registry.GetCodexFreeModels)
 	case "kimi", "kimi-ai", "kimi.ai", "kimi.com":

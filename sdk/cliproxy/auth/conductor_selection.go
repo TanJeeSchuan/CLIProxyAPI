@@ -112,7 +112,7 @@ type codexDecisionsContextKey struct{}
 
 type authSelectionEligibility struct {
 	decisions                 bool
-	codexDecisions            bool
+	codexDecisions            internalconfig.DecisionsConfig
 	requiredKind              string
 	credentialPolicy          string
 	disallowFreeAuth          bool
@@ -181,7 +181,7 @@ func authSelectionEligibilityForRequest(ctx context.Context, opts cliproxyexecut
 		eligibility.requiredKind, _ = ctx.Value(requiredAuthKindContextKey{}).(string)
 		eligibility.credentialPolicy, _ = ctx.Value(credentialPolicyContextKey{}).(string)
 		if eligibility.decisions {
-			eligibility.codexDecisions, _ = ctx.Value(codexDecisionsContextKey{}).(bool)
+			eligibility.codexDecisions, _ = ctx.Value(codexDecisionsContextKey{}).(internalconfig.DecisionsConfig)
 		}
 	}
 	return eligibility
@@ -214,8 +214,14 @@ func (e authSelectionEligibility) allows(auth *Auth, model string) bool {
 		return false
 	}
 	if e.decisions && strings.EqualFold(strings.TrimSpace(auth.Provider), "codex") {
-		// The opt-in pass-through can use any model registered for the Codex auth.
-		return e.codexDecisions
+		if auth.AuthKind() == "apikey" {
+			// Third-party/API-key Codex entries never route through the ChatGPT OAuth
+			// api.openai.com decisions side path.
+			return auth.allowsModelProtocol(model, true)
+		}
+		// Only explicitly allowed Codex OAuth models (default: gpt-6-luna) or models
+		// with explicit SupportsDecisions metadata may advertise and serve /v1/decisions.
+		return e.codexDecisions.AllowsModel(model) || auth.allowsModelProtocol(model, true)
 	}
 	return auth.allowsModelProtocol(model, e.decisions)
 }
@@ -226,7 +232,7 @@ func (m *Manager) DecisionsProvidersForModel(model string) []string {
 		return nil
 	}
 	reg := registry.GetGlobalRegistry()
-	eligibility := authSelectionEligibility{decisions: true, codexDecisions: m.runtimeConfigSnapshot().Decisions.Enabled}
+	eligibility := authSelectionEligibility{decisions: true, codexDecisions: m.runtimeConfigSnapshot().Decisions}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var providers []string

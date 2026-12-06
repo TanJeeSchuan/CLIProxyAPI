@@ -117,15 +117,17 @@ func TestCodexDecisionsAppliesPayloadRulesOnceAndLast(t *testing.T) {
 
 func TestCodexDecisionsUpstreamErrors(t *testing.T) {
 	cases := []struct {
-		name       string
-		status     int
-		body       string
-		wantStatus int
-		wantInBody string
+		name              string
+		status            int
+		body              string
+		wantStatus        int
+		wantInBody        string
+		wantRequestScoped bool
 	}{
-		{"401 token rejected", http.StatusUnauthorized, `{"error":{"message":"invalid token"}}`, http.StatusServiceUnavailable, `"code":"decisions_token_rejected"`},
-		{"403 token rejected", http.StatusForbidden, `{"error":{"message":"forbidden"}}`, http.StatusServiceUnavailable, `"code":"decisions_token_rejected"`},
-		{"other status passes through", http.StatusUnprocessableEntity, `{"error":{"message":"bad questions"}}`, http.StatusUnprocessableEntity, `{"error":{"message":"bad questions"}}`},
+		{"401 token rejected", http.StatusUnauthorized, `{"error":{"message":"invalid token"}}`, http.StatusServiceUnavailable, `"code":"decisions_token_rejected"`, true},
+		{"403 token rejected", http.StatusForbidden, `{"error":{"message":"forbidden"}}`, http.StatusServiceUnavailable, `"code":"decisions_token_rejected"`, true},
+		{"404 model not found is request scoped", http.StatusNotFound, `{"error":{"code":"model_not_found","message":"no such model"}}`, http.StatusNotFound, `"code":"model_not_found"`, true},
+		{"other status passes through", http.StatusUnprocessableEntity, `{"error":{"message":"bad questions"}}`, http.StatusUnprocessableEntity, `{"error":{"message":"bad questions"}}`, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -137,6 +139,9 @@ func TestCodexDecisionsUpstreamErrors(t *testing.T) {
 			}
 			if se.StatusCode() != tc.wantStatus || !strings.Contains(se.Error(), tc.wantInBody) {
 				t.Fatalf("status = %d body = %s, want %d containing %s", se.StatusCode(), se.Error(), tc.wantStatus, tc.wantInBody)
+			}
+			if se.IsRequestScoped() != tc.wantRequestScoped {
+				t.Fatalf("IsRequestScoped() = %t, want %t", se.IsRequestScoped(), tc.wantRequestScoped)
 			}
 		})
 	}

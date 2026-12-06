@@ -453,7 +453,7 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 	defer func() { scope.end() }()
 	ctx = cliproxyexecutor.WithRequestProxyURL(ctx, opts.ProxyURL)
 	if opts.SourceFormat == sdktranslator.FormatOpenAIDecisions {
-		ctx = context.WithValue(ctx, codexDecisionsContextKey{}, m.runtimeConfigSnapshot().Decisions.Enabled)
+		ctx = context.WithValue(ctx, codexDecisionsContextKey{}, m.runtimeConfigSnapshot().Decisions)
 	}
 	req, opts = cliproxysession.Enrich(req, opts)
 	ctx = WithCodexClientRequest(ctx, isOpenAIImageExecutionOptions(opts) || IsCodexClientRequest(ctx, opts.Headers))
