@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
@@ -66,6 +67,42 @@ func (h *OpenAIAPIHandler) enrichOpenAIModelCapabilities(item map[string]any, id
 	if reasoning := openAIModelReasoning(info); reasoning != nil {
 		item["reasoning"] = reasoning
 	}
+	if imageGen := openAIModelImageGeneration(id, endpoints); imageGen != nil {
+		item["image_generation"] = imageGen
+	}
+}
+
+func openAIModelImageGeneration(id string, endpoints []string) map[string]any {
+	if !slices.Contains(endpoints, "/v1/images/generations") {
+		return nil
+	}
+	if isCodexImagesToolModel(id) {
+		return map[string]any{
+			"sizes":              []string{"1024x1024", "1024x1536", "1536x1024", "auto"},
+			"aspect_ratios":      []string{"1:1", "2:3", "3:4", "9:16", "3:2", "4:3", "16:9"},
+			"qualities":          []string{"low", "medium", "high", "auto"},
+			"backgrounds":        []string{"transparent", "opaque", "auto"},
+			"output_formats":     []string{"png", "jpeg", "webp"},
+			"output_compression": map[string]int{"min": 0, "max": 100},
+			"moderation":         []string{"low", "auto"},
+			"input_fidelity":     []string{"low", "high"},
+			"response_formats":   []string{"b64_json", "url"},
+			"partial_images":     map[string]int{"min": 0, "max": 3},
+			"streaming":          true,
+			"edit_mask":          true,
+			"multi_image_edits":  true,
+		}
+	}
+	if isXAIImagesModel(id) {
+		return map[string]any{
+			"aspect_ratios":    []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "2:1", "1:2", "19.5:9", "9:19.5", "20:9", "9:20"},
+			"resolutions":      []string{"1k", "2k"},
+			"qualities":        []string{"low", "medium", "high"},
+			"response_formats": []string{"b64_json", "url"},
+			"streaming":        true,
+		}
+	}
+	return nil
 }
 
 func openAIModelDisplayName(raw map[string]any, info *registry.ModelInfo) string {
@@ -214,7 +251,9 @@ func requestPublicBaseURL(c *gin.Context) string {
 		return "http://127.0.0.1:8317"
 	}
 	scheme := "http"
-	if proto := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")); proto != "" {
+	if cfScheme := strings.ToLower(strings.TrimSpace(ojson.Get(c.GetHeader("CF-Visitor"), "scheme").String())); cfScheme == "https" || cfScheme == "http" {
+		scheme = cfScheme
+	} else if proto := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")); proto != "" {
 		scheme = strings.TrimSpace(strings.Split(proto, ",")[0])
 	} else if c.Request.TLS != nil {
 		scheme = "https"
@@ -301,7 +340,7 @@ func (h *OpenAIAPIHandler) OpenAIGuide(c *gin.Context) {
 				"fields": []string{
 					"id", "object", "created", "owned_by", "display_name",
 					"context_length", "max_completion_tokens",
-					"modalities", "supported_endpoints", "reasoning",
+					"modalities", "supported_endpoints", "reasoning", "image_generation",
 				},
 				"rule": "Always check supported_endpoints before calling a model; specialized models only accept their listed endpoints.",
 			},
@@ -332,7 +371,8 @@ func (h *OpenAIAPIHandler) OpenAIGuide(c *gin.Context) {
 	b.WriteString("- `supported_endpoints`: exact `/v1/*` paths the model accepts. Always check this before routing (e.g. image models only accept `/v1/images/*`, decision-only models only accept `/v1/decisions`).\n")
 	b.WriteString("- `context_length`, `max_completion_tokens`: token limits when known.\n")
 	b.WriteString("- `modalities`: `{input, output}` modalities (e.g. `text`, `image`).\n")
-	b.WriteString("- `reasoning`: supported thinking `levels` (and/or `min_budget`/`max_budget`, `zero_allowed`).\n\n")
+	b.WriteString("- `reasoning`: supported thinking `levels` (and/or `min_budget`/`max_budget`, `zero_allowed`).\n")
+	b.WriteString("- `image_generation`: for image models, supported `sizes`, `aspect_ratios`, `qualities`, `backgrounds`, `output_formats`, `output_compression`, `moderation`, `input_fidelity`, `response_formats`, `partial_images`, `streaming`, `edit_mask`, and `multi_image_edits`.\n\n")
 	b.WriteString("## Reasoning Controls & Translation\n\n")
 	b.WriteString("- Any model listing `/v1/chat/completions`, `/v1/responses`, and `/v1/messages` can be called via whichever protocol your client prefers.\n")
 	b.WriteString("- For models with `reasoning`, pass standard protocol fields (`reasoning_effort`, `reasoning.effort`, `thinking`) or append a suffix to the model ID such as `model(high)` or `model(none)` (when `zero_allowed: true`).\n\n")
