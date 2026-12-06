@@ -121,6 +121,15 @@ func TestOpenAIModelsRichCapabilitiesAndMinimalEscapeHatch(t *testing.T) {
 	if imgEntry.Get("supported_endpoints").Raw != `["/v1/images/generations","/v1/images/edits"]` {
 		t.Fatalf("image supported_endpoints = %s", imgEntry.Get("supported_endpoints").Raw)
 	}
+	if !strings.Contains(imgEntry.Get("image_generation.sizes").Raw, "1024x1536") ||
+		!strings.Contains(imgEntry.Get("image_generation.qualities").Raw, "high") ||
+		!strings.Contains(imgEntry.Get("image_generation.backgrounds").Raw, "transparent") ||
+		!strings.Contains(imgEntry.Get("image_generation.output_formats").Raw, "webp") ||
+		!strings.Contains(imgEntry.Get("image_generation.input_fidelity").Raw, "high") ||
+		!imgEntry.Get("image_generation.streaming").Bool() ||
+		!imgEntry.Get("image_generation.edit_mask").Bool() {
+		t.Fatalf("image_generation options incomplete: %s", imgEntry.Raw)
+	}
 
 	// Minimal escape hatch: bare 4 fields, no guide key.
 	recMin := httptest.NewRecorder()
@@ -150,9 +159,10 @@ func TestOpenAIGuideMarkdownAndJSON(t *testing.T) {
 	router.GET("/v1", h.OpenAIGuide)
 	router.GET("/v1/guide", h.OpenAIGuide)
 
-	// Default Markdown with forwarded host/proto.
+	// Default Markdown with CF-Visitor HTTPS overriding HTTP X-Forwarded-Proto (Cloudflare Tunnel -> Caddy).
 	req := httptest.NewRequest(http.MethodGet, "/v1/guide", nil)
-	req.Header.Set("X-Forwarded-Proto", "https")
+	req.Header.Set("CF-Visitor", `{"scheme":"https"}`)
+	req.Header.Set("X-Forwarded-Proto", "http")
 	req.Header.Set("X-Forwarded-Host", "api.tanjs.dev")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)

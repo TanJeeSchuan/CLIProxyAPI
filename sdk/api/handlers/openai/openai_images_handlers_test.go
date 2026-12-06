@@ -431,6 +431,152 @@ func TestBuildOpenAICompatImagesMultipartRequestPreservesStreamAndFileContentTyp
 	}
 }
 
+func TestBuildCodexImagesJSONRequestMapsAspectRatioToSize(t *testing.T) {
+	cases := []struct {
+		name     string
+		payload  string
+		wantSize string
+	}{
+		{name: "square", payload: `{"model":"gpt-image-2.6","prompt":"a","aspect_ratio":"1:1"}`, wantSize: "1024x1024"},
+		{name: "portrait", payload: `{"model":"gpt-image-2.6","prompt":"a","aspect_ratio":"9:16"}`, wantSize: "1024x1536"},
+		{name: "landscape", payload: `{"model":"gpt-image-2.6","prompt":"a","aspect_ratio":"16:9"}`, wantSize: "1536x1024"},
+		{name: "explicit size wins", payload: `{"model":"gpt-image-2.6","prompt":"a","size":"1024x1024","aspect_ratio":"16:9"}`, wantSize: "1024x1024"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := buildCodexImagesJSONRequest([]byte(tc.payload), "gpt-image-2.6", false)
+			if got := ojson.GetBytesNoCopy(out, "size").String(); got != tc.wantSize {
+				t.Fatalf("size = %q, want %q; body=%s", got, tc.wantSize, string(out))
+			}
+			if ojson.GetBytesNoCopy(out, "aspect_ratio").Exists() {
+				t.Fatalf("aspect_ratio should be stripped for codex image request: %s", string(out))
+			}
+		})
+	}
+}
+
+func TestBuildCodexImagesMultipartRequestHandlesUnnamedBlobsAndAspectRatio(t *testing.T) {
+	pngSig := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0}
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("model", "gpt-image-2.6"); err != nil {
+		t.Fatalf("write model: %v", err)
+	}
+	if err := writer.WriteField("prompt", "edit"); err != nil {
+		t.Fatalf("write prompt: %v", err)
+	}
+	if err := writer.WriteField("aspect_ratio", "9:16"); err != nil {
+		t.Fatalf("write aspect_ratio: %v", err)
+	}
+	// Simulate Bun FormData serializing unnamed Blobs with filename=""
+	for _, field := range []string{"image[]", "image[]", "mask"} {
+		h := make(textproto.MIMEHeader)
+		h.Set("Content-Disposition", `form-data; name="`+field+`"; filename=""`)
+		h.Set("Content-Type", "image/png")
+		p, err := writer.CreatePart(h)
+		if err != nil {
+			t.Fatalf("create unnamed part %s: %v", field, err)
+		}
+		if _, err := p.Write(pngSig); err != nil {
+			t.Fatalf("write unnamed part %s: %v", field, err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close writer: %v", err)
+	}
+
+	reader := multipart.NewReader(bytes.NewReader(body.Bytes()), writer.Boundary())
+	form, err := reader.ReadForm(32 << 20)
+	if err != nil {
+		t.Fatalf("read form: %v", err)
+	}
+	defer func() {
+		if errRemove := form.RemoveAll(); errRemove != nil {
+			t.Fatalf("remove form files: %v", errRemove)
+		}
+	}()
+
+	// Sanity check: Go puts filename="" parts into form.Value, not form.File.
+	if len(form.File["image[]"]) != 0 || len(form.Value["image[]"]) != 2 {
+		t.Fatalf("unexpected Go multipart parse: files=%d values=%d", len(form.File["image[]"]), len(form.Value["image[]"]))
+	}
+
+	out, ct, err := buildCodexImagesMultipartRequest(form, "gpt-image-2.6", false)
+	if err != nil {
+		t.Fatalf("buildCodexImagesMultipartRequest error: %v", err)
+	}
+	_, params, err := mime.ParseMediaType(ct)
+	if err != nil {
+		t.Fatalf("parse ct: %v", err)
+	}
+	reForm, err := multipart.NewReader(bytes.NewReader(out), params["boundary"]).ReadForm(32 << 20)
+	if err != nil {
+		t.Fatalf("read rewritten form: %v", err)
+	}
+	defer func() {
+		if errRemove := reForm.RemoveAll(); errRemove != nil {
+			t.Fatalf("remove rewritten files: %v", errRemove)
+		}
+	}()
+
+	if got := reForm.Value["size"]; len(got) != 1 || got[0] != "1024x1536" {
+		t.Fatalf("size = %#v, want [1024x1536]", got)
+	}
+	if len(reForm.Value["aspect_ratio"]) != 0 {
+		t.Fatalf("aspect_ratio should be omitted, got %#v", reForm.Value["aspect_ratio"])
+	}
+	if len(reForm.Value["image[]"]) != 0 || len(reForm.Value["mask"]) != 0 {
+		t.Fatalf("unnamed blobs must not remain in form.Value: images=%d mask=%d", len(reForm.Value["image[]"]), len(reForm.Value["mask"]))
+	}
+	if got := reForm.File["image[]"]; len(got) != 2 || got[0].Filename == "" || got[0].Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("rewritten image[] files = %#v", got)
+	}
+	if got := reForm.File["mask"]; len(got) != 1 || got[0].Filename == "" || got[0].Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("rewritten mask files = %#v", got)
+	}
+}
+
+func TestImagesEditsMultipartAcceptsUnnamedBlob(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	pngSig := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0}
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("model", "gpt-image-2.6"); err != nil {
+		t.Fatalf("write model: %v", err)
+	}
+	if err := writer.WriteField("prompt", "make it sunny"); err != nil {
+		t.Fatalf("write prompt: %v", err)
+	}
+	h := make(textproto.MIMEHeader)
+	h.Set("Content-Disposition", `form-data; name="image"; filename=""`)
+	h.Set("Content-Type", "image/png")
+	p, err := writer.CreatePart(h)
+	if err != nil {
+		t.Fatalf("create unnamed image: %v", err)
+	}
+	if _, err := p.Write(pngSig); err != nil {
+		t.Fatalf("write unnamed image: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close writer: %v", err)
+	}
+
+	handler := NewOpenAIAPIHandler(handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, nil))
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	req := httptest.NewRequest(http.MethodPost, "/v1/images/edits", bytes.NewReader(body.Bytes()))
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	ctx.Request = req
+
+	handler.ImagesEdits(ctx)
+	// Without an AuthManager it reaches execution (500/502/etc.), NOT 400 "image is required".
+	if rec.Code == http.StatusBadRequest && strings.Contains(rec.Body.String(), "image is required") {
+		t.Fatalf("unnamed blob was rejected as missing image: %s", rec.Body.String())
+	}
+}
+
 func TestBuildImagesAPIResponseFromXAI(t *testing.T) {
 	payload := []byte(`{"created":123,"data":[{"b64_json":"AA==","revised_prompt":"refined","mime_type":"image/png"}],"usage":{"total_tokens":0}}`)
 
