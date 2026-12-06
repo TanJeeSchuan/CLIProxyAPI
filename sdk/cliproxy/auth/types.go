@@ -74,6 +74,8 @@ type Auth struct {
 	Storage baseauth.TokenStorage `json:"-"`
 	// CopilotCatalog holds this account's discovered routes in memory only.
 	CopilotCatalog *copilot.Catalog `json:"-"`
+	// CodexCatalog holds this Codex OAuth account's live discovered model directory in memory only.
+	CodexCatalog *codex.Catalog `json:"-"`
 	// CodexRefreshPatch carries an immutable pending credential update, never configuration.
 	CodexRefreshPatch *codex.CredentialRefreshPatch `json:"-"`
 	// Label is an optional human readable label for logging.
@@ -513,6 +515,15 @@ func (a *Auth) ActiveCopilotCatalog(now time.Time) *copilot.Catalog {
 		return nil
 	}
 	return copilot.PresetCatalog
+}
+
+// ActiveCodexCatalog returns the live discovered Codex catalog for an active auth,
+// or nil before first discovery (allowing pre-discovery static fallback).
+func (a *Auth) ActiveCodexCatalog() *codex.Catalog {
+	if a == nil || a.Disabled || a.Status == StatusDisabled {
+		return nil
+	}
+	return a.CodexCatalog
 }
 
 // Clone shallow copies the Auth structure, duplicating maps to avoid accidental mutation.

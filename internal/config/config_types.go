@@ -567,10 +567,39 @@ type PprofConfig struct {
 	Addr string `yaml:"addr" json:"addr"`
 }
 
-// DecisionsConfig controls the opt-in POST /v1/decisions pass-through.
+var defaultCodexDecisionsModels = []string{"gpt-6-luna"}
+
+// DecisionsConfig controls the opt-in POST /v1/decisions pass-through for Codex OAuth auths.
 type DecisionsConfig struct {
-	// Enabled serves /v1/decisions through Codex auths for models they serve.
+	// Enabled serves /v1/decisions through Codex OAuth auths for allowed models.
 	Enabled bool `yaml:"enabled" json:"enabled"`
+	// Models optionally lists which Codex model IDs may use api.openai.com/v1/decisions.
+	// When omitted, defaults to ["gpt-6-luna"].
+	Models []string `yaml:"models,omitempty" json:"models,omitempty"`
+}
+
+// AllowsModel reports whether a Codex OAuth auth may serve /v1/decisions for model.
+func (c DecisionsConfig) AllowsModel(model string) bool {
+	if !c.Enabled {
+		return false
+	}
+	base := strings.TrimSpace(model)
+	if open := strings.LastIndex(base, "("); open >= 0 && strings.HasSuffix(base, ")") {
+		base = strings.TrimSpace(base[:open])
+	}
+	if base == "" {
+		return false
+	}
+	allowed := c.Models
+	if len(allowed) == 0 {
+		allowed = defaultCodexDecisionsModels
+	}
+	for _, candidate := range allowed {
+		if strings.EqualFold(strings.TrimSpace(candidate), base) {
+			return true
+		}
+	}
+	return false
 }
 
 // DiscoveryInterfacesConfig specifies interface inclusion and exclusion rules.

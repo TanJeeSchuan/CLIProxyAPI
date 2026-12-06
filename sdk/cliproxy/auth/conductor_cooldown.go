@@ -4922,6 +4922,12 @@ func isCreditBalanceTooLowResultError(err *Error) bool {
 	return false
 }
 
+// IsModelSupportResultError reports whether a recorded execution error indicates
+// that the selected credential does not support or have access to the model.
+func IsModelSupportResultError(err *Error) bool {
+	return isModelSupportResultError(err)
+}
+
 func isModelSupportResultError(err *Error) bool {
 	if err == nil {
 		return false

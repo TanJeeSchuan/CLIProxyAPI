@@ -91,3 +91,64 @@ func TestDecisionsCodexPassThrough(t *testing.T) {
 		})
 	}
 }
+
+func TestDecisionsCodexPassThroughRestrictsModelsAndExcludesAPIKeys(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	executor := &codexDecisionsExecutor{}
+	manager := coreauth.NewManager(nil, nil, nil)
+	cfg := &internalconfig.Config{SDKConfig: sdkconfig.SDKConfig{Decisions: internalconfig.DecisionsConfig{Enabled: true}}}
+	manager.SetConfig(cfg)
+	manager.RegisterExecutor(executor)
+
+	oauthAuth := &coreauth.Auth{ID: t.Name() + "-oauth", Provider: "codex", Status: coreauth.StatusActive}
+	apiKeyAuth := &coreauth.Auth{
+		ID:         t.Name() + "-apikey",
+		Provider:   "codex",
+		Status:     coreauth.StatusActive,
+		Attributes: map[string]string{"api_key": "sk-deepseek-key"},
+	}
+	if _, errReg := manager.Register(t.Context(), oauthAuth); errReg != nil {
+		t.Fatalf("register oauth auth: %v", errReg)
+	}
+	if _, errReg := manager.Register(t.Context(), apiKeyAuth); errReg != nil {
+		t.Fatalf("register apikey auth: %v", errReg)
+	}
+	reg := registry.GetGlobalRegistry()
+	reg.RegisterClient(oauthAuth.ID, oauthAuth.Provider, []*registry.ModelInfo{
+		{ID: "gpt-6-luna"},
+		{ID: "gpt-6.2-sol"},
+	})
+	reg.RegisterClient(apiKeyAuth.ID, apiKeyAuth.Provider, []*registry.ModelInfo{
+		{ID: "deepseek/deepseek-flash"},
+		{ID: "gpt-6-luna"},
+	})
+	t.Cleanup(func() {
+		reg.UnregisterClient(oauthAuth.ID)
+		reg.UnregisterClient(apiKeyAuth.ID)
+	})
+
+	if providers := manager.DecisionsProvidersForModel("gpt-6-luna"); !slices.Contains(providers, "codex") {
+		t.Fatalf("gpt-6-luna decisions providers = %v, want codex", providers)
+	}
+	if providers := manager.DecisionsProvidersForModel("gpt-6.2-sol"); len(providers) != 0 {
+		t.Fatalf("non-decisions Codex model gpt-6.2-sol providers = %v, want empty", providers)
+	}
+	if providers := manager.DecisionsProvidersForModel("deepseek/deepseek-flash"); len(providers) != 0 {
+		t.Fatalf("api-keys.codex model deepseek/deepseek-flash providers = %v, want empty", providers)
+	}
+
+	router := gin.New()
+	router.POST("/v1/decisions", NewOpenAIAPIHandler(handlers.NewBaseAPIHandlers(&cfg.SDKConfig, manager)).Decisions)
+	for _, blocked := range []string{"gpt-6.2-sol", "deepseek/deepseek-flash"} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/decisions", strings.NewReader(`{"model":"`+blocked+`","input":"x","questions":[{"type":"predicate","name":"ok","instructions":"ok?"}]}`))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("POST /v1/decisions model=%s status = %d, want 404: %s", blocked, rec.Code, rec.Body.String())
+		}
+	}
+	if len(executor.calls) != 0 {
+		t.Fatalf("blocked models invoked codex executor %d times, want 0", len(executor.calls))
+	}
+}
