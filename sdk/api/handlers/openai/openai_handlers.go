@@ -83,32 +83,18 @@ func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 
 	// Get all available models
 	allModels := h.Models()
+	minimal := strings.EqualFold(strings.TrimSpace(c.Query("minimal")), "true") || strings.TrimSpace(c.Query("minimal")) == "1"
+	filteredModels := h.buildOpenAIModelListItems(allModels, minimal)
 
-	// Filter to only include the 4 required fields: id, object, created, owned_by
-	filteredModels := make([]map[string]any, len(allModels))
-	for i, model := range allModels {
-		filteredModel := map[string]any{
-			"id":     model["id"],
-			"object": model["object"],
-		}
-
-		// Add created field if it exists
-		if created, exists := model["created"]; exists {
-			filteredModel["created"] = created
-		}
-
-		// Add owned_by field if it exists
-		if ownedBy, exists := model["owned_by"]; exists {
-			filteredModel["owned_by"] = ownedBy
-		}
-
-		filteredModels[i] = filteredModel
-	}
-
-	h.WriteModelListResponse(c, h.HandlerType(), gin.H{
+	c.Header("Link", "<"+openAIGuidePath+">; rel=\"describedby\"")
+	payload := gin.H{
 		"object": "list",
 		"data":   filteredModels,
-	})
+	}
+	if !minimal {
+		payload["guide"] = openAIGuidePath
+	}
+	h.WriteModelListResponse(c, h.HandlerType(), payload)
 }
 
 // ChatCompletions handles the /v1/chat/completions endpoint.
