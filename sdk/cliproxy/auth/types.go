@@ -23,6 +23,7 @@ import (
 	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/copilot"
+	claudecatalog "github.com/router-for-me/CLIProxyAPI/v8/internal/client/claude/catalog"
 )
 
 // PostAuthHook defines a function that is called after an Auth record is created
@@ -76,6 +77,8 @@ type Auth struct {
 	CopilotCatalog *copilot.Catalog `json:"-"`
 	// CodexCatalog holds this Codex OAuth account's live discovered model directory in memory only.
 	CodexCatalog *codex.Catalog `json:"-"`
+	// ClaudeCatalog holds this Claude credential's live discovered /v1/models directory in memory only.
+	ClaudeCatalog *claudecatalog.Catalog `json:"-"`
 	// CodexRefreshPatch carries an immutable pending credential update, never configuration.
 	CodexRefreshPatch *codex.CredentialRefreshPatch `json:"-"`
 	// Label is an optional human readable label for logging.
@@ -524,6 +527,15 @@ func (a *Auth) ActiveCodexCatalog() *codex.Catalog {
 		return nil
 	}
 	return a.CodexCatalog
+}
+
+// ActiveClaudeCatalog returns the live discovered Claude catalog for an active auth,
+// or nil before first discovery (allowing pre-discovery static fallback).
+func (a *Auth) ActiveClaudeCatalog() *claudecatalog.Catalog {
+	if a == nil || a.Disabled || a.Status == StatusDisabled {
+		return nil
+	}
+	return a.ClaudeCatalog
 }
 
 // Clone shallow copies the Auth structure, duplicating maps to avoid accidental mutation.
