@@ -750,6 +750,96 @@ func buildOpenAICompatImagesJSONRequest(rawJSON []byte, imageModel string, strea
 	return doc.Bytes()
 }
 
+func codexSizeFromAspectRatio(aspectRatio string) string {
+	raw := strings.TrimSpace(aspectRatio)
+	if raw == "" {
+		return ""
+	}
+	parts := strings.Split(raw, ":")
+	if len(parts) != 2 {
+		return ""
+	}
+	w, errW := strconv.Atoi(strings.TrimSpace(parts[0]))
+	h, errH := strconv.Atoi(strings.TrimSpace(parts[1]))
+	if errW != nil || errH != nil || w <= 0 || h <= 0 {
+		return ""
+	}
+	switch {
+	case w == h:
+		return "1024x1024"
+	case w < h:
+		return "1024x1536"
+	default:
+		return "1536x1024"
+	}
+}
+
+func buildCodexImagesJSONRequest(rawJSON []byte, imageModel string, stream bool) []byte {
+	base := buildOpenAICompatImagesJSONRequest(rawJSON, imageModel, stream)
+	doc := ojson.NewDoc(base)
+	size := strings.TrimSpace(doc.Get("size").String())
+	if size == "" {
+		if mapped := codexSizeFromAspectRatio(doc.Get("aspect_ratio").String()); mapped != "" {
+			_ = doc.Set("size", mapped)
+		}
+	}
+	_ = doc.Delete("aspect_ratio")
+	return doc.Bytes()
+}
+
+func isRawImageFormValue(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "data:") {
+		return false
+	}
+	return true
+}
+
+func detectImageMIMEAndExt(raw []byte) (string, string) {
+	mimeType := http.DetectContentType(raw)
+	switch mimeType {
+	case "image/png":
+		return mimeType, ".png"
+	case "image/jpeg":
+		return mimeType, ".jpg"
+	case "image/webp":
+		return mimeType, ".webp"
+	case "image/gif":
+		return mimeType, ".gif"
+	default:
+		return "application/octet-stream", ".bin"
+	}
+}
+
+func multipartRawBytesToDataURL(raw []byte) string {
+	mimeType, _ := detectImageMIMEAndExt(raw)
+	return "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(raw)
+}
+
+func extractUnnamedMultipartImageValues(form *multipart.Form, key string) [][]byte {
+	if form == nil {
+		return nil
+	}
+	values := form.Value[key]
+	if len(values) == 0 {
+		return nil
+	}
+	out := make([][]byte, 0, len(values))
+	for _, v := range values {
+		if isRawImageFormValue(v) {
+			out = append(out, []byte(v))
+		}
+	}
+	return out
+}
+
 func cloneMIMEHeader(src textproto.MIMEHeader) textproto.MIMEHeader {
 	dst := make(textproto.MIMEHeader, len(src))
 	for key, values := range src {
@@ -759,6 +849,14 @@ func cloneMIMEHeader(src textproto.MIMEHeader) textproto.MIMEHeader {
 }
 
 func buildOpenAICompatImagesMultipartRequest(form *multipart.Form, imageModel string, stream bool) ([]byte, string, error) {
+	return buildImagesMultipartRequest(form, imageModel, stream, false)
+}
+
+func buildCodexImagesMultipartRequest(form *multipart.Form, imageModel string, stream bool) ([]byte, string, error) {
+	return buildImagesMultipartRequest(form, imageModel, stream, true)
+}
+
+func buildImagesMultipartRequest(form *multipart.Form, imageModel string, stream bool, mapAspectRatioToSize bool) ([]byte, string, error) {
 	if form == nil {
 		return nil, "", fmt.Errorf("multipart form is nil")
 	}
@@ -773,11 +871,40 @@ func buildOpenAICompatImagesMultipartRequest(form *multipart.Form, imageModel st
 			return nil, "", fmt.Errorf("write stream field failed: %w", errWrite)
 		}
 	}
+
+	hasSize := false
+	if sizeValues := form.Value["size"]; len(sizeValues) > 0 && strings.TrimSpace(sizeValues[0]) != "" {
+		hasSize = true
+	}
+	if mapAspectRatioToSize && !hasSize {
+		if arValues := form.Value["aspect_ratio"]; len(arValues) > 0 {
+			if mapped := codexSizeFromAspectRatio(arValues[0]); mapped != "" {
+				if errWrite := writer.WriteField("size", mapped); errWrite != nil {
+					return nil, "", fmt.Errorf("write size field failed: %w", errWrite)
+				}
+			}
+		}
+	}
+
+	type rawUpload struct {
+		key  string
+		data []byte
+	}
+	var unnamedUploads []rawUpload
+
 	for key, values := range form.Value {
 		if key == "model" || key == "stream" {
 			continue
 		}
+		if mapAspectRatioToSize && key == "aspect_ratio" {
+			continue
+		}
+		isImageField := key == "image" || key == "image[]" || key == "mask"
 		for _, value := range values {
+			if isImageField && isRawImageFormValue(value) {
+				unnamedUploads = append(unnamedUploads, rawUpload{key: key, data: []byte(value)})
+				continue
+			}
 			if errWrite := writer.WriteField(key, value); errWrite != nil {
 				return nil, "", fmt.Errorf("write form field %s failed: %w", key, errWrite)
 			}
@@ -812,6 +939,25 @@ func buildOpenAICompatImagesMultipartRequest(form *multipart.Form, imageModel st
 			if errCopy != nil {
 				return nil, "", fmt.Errorf("copy upload file failed: %w", errCopy)
 			}
+		}
+	}
+
+	for i, upload := range unnamedUploads {
+		mimeType, ext := detectImageMIMEAndExt(upload.data)
+		baseName := strings.TrimSuffix(upload.key, "[]")
+		if baseName == "" {
+			baseName = "image"
+		}
+		filename := fmt.Sprintf("%s-%d%s", baseName, i, ext)
+		header := make(textproto.MIMEHeader)
+		header.Set("Content-Disposition", multipart.FileContentDisposition(upload.key, filename))
+		header.Set("Content-Type", mimeType)
+		part, errCreate := writer.CreatePart(header)
+		if errCreate != nil {
+			return nil, "", fmt.Errorf("create file field %s failed: %w", upload.key, errCreate)
+		}
+		if _, errWrite := part.Write(upload.data); errWrite != nil {
+			return nil, "", fmt.Errorf("write upload file failed: %w", errWrite)
 		}
 	}
 
@@ -922,7 +1068,7 @@ func (h *OpenAIAPIHandler) ImagesGenerations(c *gin.Context) {
 	stream := ojson.GetBytesNoCopy(rawJSON, "stream").Bool()
 
 	if isCodexImagesToolModel(imageModel) {
-		imageReq := buildOpenAICompatImagesJSONRequest(rawJSON, imageModel, stream)
+		imageReq := buildCodexImagesJSONRequest(rawJSON, imageModel, stream)
 		h.handleRoutedImages(c, imageReq, imageModel, stream)
 		return
 	}
@@ -1051,7 +1197,15 @@ func (h *OpenAIAPIHandler) imagesEditsFromMultipart(c *gin.Context) {
 	} else if files := form.File["image"]; len(files) > 0 {
 		imageFiles = files
 	}
+	var unnamedImages [][]byte
 	if len(imageFiles) == 0 {
+		if rawVals := extractUnnamedMultipartImageValues(form, "image[]"); len(rawVals) > 0 {
+			unnamedImages = rawVals
+		} else if rawVals := extractUnnamedMultipartImageValues(form, "image"); len(rawVals) > 0 {
+			unnamedImages = rawVals
+		}
+	}
+	if len(imageFiles) == 0 && len(unnamedImages) == 0 {
 		c.JSON(http.StatusBadRequest, handlers.ErrorResponse{
 			Error: handlers.ErrorDetail{
 				Message: "Invalid request: image is required",
@@ -1061,7 +1215,7 @@ func (h *OpenAIAPIHandler) imagesEditsFromMultipart(c *gin.Context) {
 		return
 	}
 
-	images := make([]string, 0, len(imageFiles))
+	images := make([]string, 0, len(imageFiles)+len(unnamedImages))
 	for _, fh := range imageFiles {
 		dataURL, err := multipartFileToDataURL(fh)
 		if err != nil {
@@ -1075,6 +1229,9 @@ func (h *OpenAIAPIHandler) imagesEditsFromMultipart(c *gin.Context) {
 		}
 		images = append(images, dataURL)
 	}
+	for _, raw := range unnamedImages {
+		images = append(images, multipartRawBytesToDataURL(raw))
+	}
 
 	rawResponseFormat := strings.TrimSpace(c.PostForm("response_format"))
 	responseFormat := rawResponseFormat
@@ -1084,7 +1241,7 @@ func (h *OpenAIAPIHandler) imagesEditsFromMultipart(c *gin.Context) {
 	stream := parseBoolField(c.PostForm("stream"), false)
 
 	if isCodexImagesToolModel(imageModel) {
-		imageReq, contentType, errBuild := buildOpenAICompatImagesMultipartRequest(form, imageModel, stream)
+		imageReq, contentType, errBuild := buildCodexImagesMultipartRequest(form, imageModel, stream)
 		if errBuild != nil {
 			c.JSON(http.StatusBadRequest, handlers.ErrorResponse{
 				Error: handlers.ErrorDetail{
@@ -1166,6 +1323,9 @@ func (h *OpenAIAPIHandler) imagesEditsFromMultipart(c *gin.Context) {
 			})
 			return
 		}
+		maskDataURL = &dataURL
+	} else if rawMasks := extractUnnamedMultipartImageValues(form, "mask"); len(rawMasks) > 0 {
+		dataURL := multipartRawBytesToDataURL(rawMasks[0])
 		maskDataURL = &dataURL
 	}
 
@@ -1258,7 +1418,7 @@ func (h *OpenAIAPIHandler) imagesEditsFromJSON(c *gin.Context) {
 	stream := ojson.GetBytesNoCopy(rawJSON, "stream").Bool()
 
 	if isCodexImagesToolModel(imageModel) {
-		imageReq := buildOpenAICompatImagesJSONRequest(rawJSON, imageModel, stream)
+		imageReq := buildCodexImagesJSONRequest(rawJSON, imageModel, stream)
 		h.handleRoutedImages(c, imageReq, imageModel, stream)
 		return
 	}
