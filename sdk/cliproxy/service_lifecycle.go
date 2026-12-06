@@ -108,6 +108,7 @@ func (s *Service) Run(ctx context.Context) error {
 
 	if !homeEnabled {
 		s.startCopilotCatalogRefresh(ctx)
+		s.startCodexCatalogRefresh(ctx)
 		tokenResult, err := s.tokenProvider.Load(ctx, cfg)
 		if err != nil && !errors.Is(err, context.Canceled) {
 			return err
@@ -292,11 +293,20 @@ func (s *Service) Shutdown(ctx context.Context) error {
 		}
 		s.cfgMu.RLock()
 		catalogs := s.copilotCatalogs
+		codexCatalogs := s.codexCatalogs
 		s.cfgMu.RUnlock()
 		if catalogs != nil {
 			catalogs.cancel()
 			select {
 			case <-catalogs.done:
+			case <-ctx.Done():
+				shutdownErr = ctx.Err()
+			}
+		}
+		if codexCatalogs != nil {
+			codexCatalogs.cancel()
+			select {
+			case <-codexCatalogs.done:
 			case <-ctx.Done():
 				shutdownErr = ctx.Err()
 			}

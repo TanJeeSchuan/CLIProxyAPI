@@ -118,6 +118,9 @@ type Service struct {
 	// copilotCatalogs owns provider-local discovery; protected by cfgMu.
 	copilotCatalogs *copilotCatalogRefresher
 
+	// codexCatalogs owns per-account Codex OAuth /models discovery; protected by cfgMu.
+	codexCatalogs *codexCatalogRefresher
+
 	// cooldownStateStore persists runtime cooldown state when enabled.
 	cooldownStateStore coreauth.CooldownStateStore
 

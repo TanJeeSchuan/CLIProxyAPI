@@ -74,6 +74,11 @@ func (e *CodexExecutor) executeOpenAIDecisions(ctx context.Context, auth *clipro
 	case httpResp.StatusCode == http.StatusUnauthorized || httpResp.StatusCode == http.StatusForbidden:
 		helps.LogWithRequestID(ctx).Debugf("decisions token rejected, status: %d, error message: %s", httpResp.StatusCode, helps.SummarizeErrorBody(httpResp.Header.Get("Content-Type"), data))
 		return resp, codexDecisionsTokenRejectedErr(httpResp.StatusCode)
+	case httpResp.StatusCode == http.StatusNotFound:
+		// api.openai.com/v1/decisions is a separate side path from chatgpt.com/backend-api/codex:
+		// a model_not_found here must never cool down chat/responses for the same model.
+		helps.LogWithRequestID(ctx).Debugf("decisions model not found, status: %d, error message: %s", httpResp.StatusCode, helps.SummarizeErrorBody(httpResp.Header.Get("Content-Type"), data))
+		return resp, statusErr{code: httpResp.StatusCode, msg: string(data), requestScoped: true}
 	case httpResp.StatusCode < 200 || httpResp.StatusCode >= 300:
 		helps.LogWithRequestID(ctx).Debugf("decisions request error, status: %d, error message: %s", httpResp.StatusCode, helps.SummarizeErrorBody(httpResp.Header.Get("Content-Type"), data))
 		return resp, statusErr{code: httpResp.StatusCode, msg: string(data)}
