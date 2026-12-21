@@ -160,7 +160,11 @@ func rewriteClaudeDDModelInBody(rawJSON []byte) []byte {
 // Parameters:
 //   - c: The Gin context for the request.
 func (h *ClaudeCodeAPIHandler) ClaudeModels(c *gin.Context) {
-	if scope := sdkaccess.ScopeFromContext(c.Request.Context()); scope != nil {
+	var scope *sdkaccess.Scope
+	if c.Request != nil {
+		scope = sdkaccess.ScopeFromContext(c.Request.Context())
+	}
+	if scope != nil {
 		models := make([]map[string]any, 0)
 		for _, info := range h.AuthManager.CatalogModels(scope) {
 			item := map[string]any{"id": info.ID, "type": "model", "display_name": info.DisplayName}

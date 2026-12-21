@@ -2417,6 +2417,11 @@ func (r *ModelRegistry) GetModelsForClient(clientID string) []*ModelInfo {
 	return models
 }
 
+// DecisionsOnly distinguishes classifiers from chat models with optional Decisions.
+func (m *ModelInfo) DecisionsOnly() bool {
+	return m != nil && m.SupportsDecisions && m.Type != "openai-compatibility" && m.Type != "codex"
+}
+
 // AvailableRoutes returns individual registrations before merging equal public IDs.
 // Iteration by client ID makes metadata selection stable across registry rebuilds.
 func (r *ModelRegistry) AvailableRoutes(allow func(clientID, modelID string) bool) []*ModelInfo {

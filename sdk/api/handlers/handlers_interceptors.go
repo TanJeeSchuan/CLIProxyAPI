@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"crypto/sha256"
 	stdjson "encoding/json"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
@@ -1139,6 +1141,54 @@ func modelListInterceptorMetadata(c *gin.Context) map[string]any {
 	return meta
 }
 
+// A model-list interceptor may narrow a scoped catalog but cannot grant routes.
+// Keep the authorized rows, including their credential-specific capabilities.
+func scopedCatalogSubset(original, intercepted []byte) ([]byte, error) {
+	var catalog map[string]any
+	var filtered map[string]any
+	if err := stdjson.Unmarshal(original, &catalog); err != nil {
+		return nil, err
+	}
+	if err := stdjson.Unmarshal(intercepted, &filtered); err != nil {
+		return nil, err
+	}
+	for _, key := range []string{"data", "models"} {
+		rows, ok := catalog[key].([]any)
+		if !ok {
+			continue
+		}
+		keep := make(map[string]bool)
+		selected, _ := filtered[key].([]any)
+		for _, value := range selected {
+			row, _ := value.(map[string]any)
+			id, _ := row["id"].(string)
+			if id == "" {
+				id, _ = row["slug"].(string)
+			}
+			if id != "" {
+				keep[id] = true
+			}
+		}
+		visible := rows[:0]
+		for _, value := range rows {
+			row, _ := value.(map[string]any)
+			id, _ := row["id"].(string)
+			if keep[id] {
+				visible = append(visible, row)
+			}
+		}
+		catalog[key] = visible
+		if _, ok := catalog["first_id"]; ok {
+			catalog["first_id"], catalog["last_id"] = "", ""
+			if len(visible) > 0 {
+				catalog["first_id"] = visible[0].(map[string]any)["id"]
+				catalog["last_id"] = visible[len(visible)-1].(map[string]any)["id"]
+			}
+		}
+	}
+	return stdjson.Marshal(catalog)
+}
+
 // WriteModelListResponse serializes the model-list payload, applies plugin response interceptors
 // if a plugin host is configured, and writes the resulting headers and body to the Gin context.
 func (h *BaseAPIHandler) WriteModelListResponse(c *gin.Context, sourceFormat string, payload any) {
@@ -1191,8 +1241,18 @@ func (h *BaseAPIHandler) WriteModelListResponse(c *gin.Context, sourceFormat str
 				StatusCode:      http.StatusOK,
 				Metadata:        metadata,
 			}, "")
-			if len(resp.Body) > 0 {
-				body = cloneBytes(resp.Body)
+			if len(resp.Body) > 0 && !bytes.Equal(body, resp.Body) {
+				if access.ScopeFromContext(ctx) != nil {
+					var err error
+					body, err = scopedCatalogSubset(body, resp.Body)
+					if err != nil {
+						lifecycle.complete(pluginapi.RequestCompletionFailed, http.StatusBadGateway, err)
+						c.AbortWithStatus(http.StatusBadGateway)
+						return
+					}
+				} else {
+					body = cloneBytes(resp.Body)
+				}
 			}
 			if resp.Headers != nil {
 				for key, values := range resp.Headers {
@@ -1202,8 +1262,8 @@ func (h *BaseAPIHandler) WriteModelListResponse(c *gin.Context, sourceFormat str
 		}
 	}
 
+	c.Writer.Header().Del("Content-Length")
 	if modelID, detail := c.Get(ModelDetailIDContextKey); detail {
-		c.Writer.Header().Del("Content-Length")
 		var catalog struct {
 			Data   []json.RawMessage `json:"data"`
 			Models []json.RawMessage `json:"models"`

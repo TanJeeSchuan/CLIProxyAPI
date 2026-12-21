@@ -435,6 +435,12 @@ func (m *Manager) withContinuationAuth(ctx context.Context, providers []string, 
 			continue
 		}
 		if owner != "" {
+			if scope := sdkaccess.ScopeFromContext(ctx); scope != nil {
+				a, ok := m.GetByID(owner)
+				if !ok || !scopeAllows(scope, a, authSelectionModelFromOptions(opts, req.Model)) {
+					return opts, accessDenied()
+				}
+			}
 			opts.Metadata = cloneRequestMetadata(opts.Metadata)
 			opts.Metadata[cliproxyexecutor.PinnedAuthMetadataKey] = owner
 			return opts, nil

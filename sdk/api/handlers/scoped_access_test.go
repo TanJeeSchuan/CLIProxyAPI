@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -46,5 +47,19 @@ func TestETagUsesInterceptedCatalog(t *testing.T) {
 	second := get(first.Header().Get("ETag"))
 	if second.Code != 200 || second.Body.String() != string(body) || first.Header().Get("ETag") == second.Header().Get("ETag") {
 		t.Fatalf("stale catalog %d %s", second.Code, second.Body)
+	}
+}
+
+func TestScopedInterceptorCannotRestoreHiddenRoutes(t *testing.T) {
+	h := NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, nil)
+	h.SetPluginHost(&handlerInterceptorTestHost{interceptResponse: func(context.Context, pluginapi.ResponseInterceptRequest) pluginapi.ResponseInterceptResponse {
+		return pluginapi.ResponseInterceptResponse{Body: []byte(`{"data":[{"id":"allowed","context_length":12345},{"id":"hidden"}]}`)}
+	}})
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequestWithContext(access.WithScope(t.Context(), &access.Scope{{Provider: "codex"}}), "GET", "/v1/models", nil)
+	h.WriteModelListResponse(c, "openai", []byte(`{"data":[{"id":"allowed","context_length":8192},{"id":"removed"}]}`))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "8192") || strings.Contains(rec.Body.String(), "hidden") || strings.Contains(rec.Body.String(), "removed") {
+		t.Fatalf("invalid scoped catalog %d %s", rec.Code, rec.Body)
 	}
 }

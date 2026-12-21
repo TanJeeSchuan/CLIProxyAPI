@@ -103,16 +103,20 @@ func (m *Manager) CatalogModels(scope *access.Scope) []*registry.ModelInfo {
 			info.ContextLength = info.MaxContextLength
 		}
 		if current := byID[info.ID]; current != nil {
+			// A classifier sharing an ID with a chat route contributes only Decisions.
+			if info.DecisionsOnly() {
+				continue
+			}
+			if current.DecisionsOnly() {
+				*current = *info
+				continue
+			}
 			if current.PreferredEndpoint != info.PreferredEndpoint {
 				current.PreferredEndpoint = ""
 			}
 			current.ContextLength = min(current.ContextLength, info.ContextLength)
 			current.MaxContextLength = 0
 			current.MaxCompletionTokens = min(current.MaxCompletionTokens, info.MaxCompletionTokens)
-			if current.SupportsDecisions && !info.SupportsDecisions {
-				current.Type = info.Type
-				current.SupportsDecisions = false
-			}
 			continue
 		}
 		byID[info.ID] = info

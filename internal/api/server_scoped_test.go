@@ -132,6 +132,9 @@ access:
 			t.Errorf("%s denial: %d %s", path, rec.Code, rec.Body)
 		}
 	}
+	if rec := request("pool", "/v1/chat/completions", `{"model":"hidden/secret","messages":[{"role":"user","content":"hi"}],"stream":true}`, ""); rec.Code != 403 || ojson.GetBytes(rec.Body.Bytes(), "error.code").String() != "model_access_denied" {
+		t.Errorf("stream denial: %d %s", rec.Code, rec.Body)
+	}
 	if rec := request("pool", "/v1/responses", "", ""); rec.Code != 403 {
 		t.Errorf("WebSocket upgrade: %d", rec.Code)
 	}

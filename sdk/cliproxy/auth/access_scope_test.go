@@ -12,13 +12,22 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
 
+type scopedContinuationExecutor struct {
+	*retryContractHomeExecutor
+	owner string
+}
+
+func (e *scopedContinuationExecutor) ContinuationAuth(executor.Request, executor.Options) string {
+	return e.owner
+}
+
 func TestScopedRetriesAndPins(t *testing.T) {
 	for _, mode := range []string{"execute", "stream", "count"} {
 		t.Run(mode, func(t *testing.T) {
 			m := NewManager(nil, &FillFirstSelector{}, nil)
 			m.SetConfig(&config.Config{})
 			m.SetRetryConfig(1, 0, 3)
-			fake := &retryContractHomeExecutor{}
+			fake := &scopedContinuationExecutor{retryContractHomeExecutor: &retryContractHomeExecutor{}}
 			m.RegisterExecutor(fake)
 			provider := fake.Identifier()
 			reg := registry.GetGlobalRegistry()
@@ -56,7 +65,11 @@ func TestScopedRetriesAndPins(t *testing.T) {
 					return err
 				}
 			}
+			fake.owner = "home-retry-aa"
+			continuationErr := invoke("scope/shared", nil)
+			fake.owner = ""
 			for _, err := range []error{
+				continuationErr,
 				invoke("scope/hidden(high)", nil),
 				invoke("scope/shared", map[string]any{executor.PinnedAuthMetadataKey: "home-retry-aa"}),
 				invoke("scope/shared", map[string]any{executor.RequestedModelMetadataKey: "scope/hidden"}),

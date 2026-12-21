@@ -112,7 +112,7 @@ func (h *OpenAIAPIHandler) supportedEndpointsForModel(id string, info *registry.
 		supportsDecisions = true
 	}
 
-	if info != nil && info.SupportsDecisions && info.Type != "openai-compatibility" && info.Type != "codex" {
+	if info.DecisionsOnly() {
 		return []string{"/v1/decisions"}
 	}
 
@@ -242,12 +242,16 @@ func (h *OpenAIAPIHandler) OpenAIGuide(c *gin.Context) {
 		}
 	}
 
+	responsesPurpose := "OpenAI Responses API (also POST /v1/responses/compact)"
+	if sdkaccess.ScopeFromContext(c.Request.Context()) == nil {
+		responsesPurpose += " and GET /v1/responses WebSocket"
+	}
 	endpoints := []map[string]any{
 		{"method": "GET", "path": "/v1/models", "purpose": "List currently available models with live capabilities (?minimal=true for bare OpenAI fields)"},
 		{"method": "GET", "path": "/v1/models/{id}", "purpose": "Inspect live capabilities for a single model"},
 		{"method": "GET", "path": "/v1/guide", "purpose": "This API guide (Markdown by default; Accept: application/json or ?format=json for JSON)"},
 		{"method": "POST", "path": "/v1/chat/completions", "purpose": "OpenAI Chat Completions (streaming, tools, reasoning)"},
-		{"method": "POST", "path": "/v1/responses", "purpose": "OpenAI Responses API (also GET /v1/responses WebSocket and POST /v1/responses/compact)"},
+		{"method": "POST", "path": "/v1/responses", "purpose": responsesPurpose},
 		{"method": "POST", "path": "/v1/messages", "purpose": "Anthropic Messages API (also POST /v1/messages/count_tokens)"},
 	}
 	if counts["/v1/decisions"] > 0 {
