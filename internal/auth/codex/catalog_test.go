@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 )
 
 func TestFetchCatalogNormalizesUpstreamModelsAndExcludesUnsupported(t *testing.T) {
@@ -98,5 +100,19 @@ func TestFetchCatalogNormalizesUpstreamModelsAndExcludesUnsupported(t *testing.T
 func TestParseCatalogRejectsEmptyModelList(t *testing.T) {
 	if _, err := ParseCatalog([]byte(`{"models":[]}`), time.Now()); err == nil {
 		t.Fatal("expected error for empty upstream model list")
+	}
+}
+
+func TestSameModelsTracksCapabilities(t *testing.T) {
+	info := &registry.ModelInfo{ID: "same", ContextLength: 128000}
+	snapshot := func() *Catalog { return NewCatalog([]*registry.ModelInfo{info}, time.Now()) }
+	before := snapshot()
+	info.Created++
+	if !before.SameModels(snapshot()) {
+		t.Fatal("discovery timestamp changed catalog")
+	}
+	info.ContextLength++
+	if before.SameModels(snapshot()) {
+		t.Fatal("lost capability update")
 	}
 }

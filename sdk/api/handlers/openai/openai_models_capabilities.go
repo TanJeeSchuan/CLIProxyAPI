@@ -9,57 +9,46 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 )
 
 const openAIGuidePath = "/v1/guide"
 
-func (h *OpenAIAPIHandler) buildOpenAIModelListItems(allModels []map[string]any, minimal bool) []map[string]any {
-	var infoByID map[string]*registry.ModelInfo
-	if !minimal {
-		infos := registry.GetGlobalRegistry().GetAvailableModelInfos()
-		infoByID = make(map[string]*registry.ModelInfo, len(infos))
-		for _, info := range infos {
-			if info != nil && info.ID != "" {
-				infoByID[info.ID] = info
-			}
+func (h *OpenAIAPIHandler) buildOpenAIModelListItems(c *gin.Context, minimal bool) []map[string]any {
+	scope := sdkaccess.ScopeFromContext(c.Request.Context())
+	models := h.AuthManager.CatalogModels(scope)
+	items := make([]map[string]any, 0, len(models))
+	for _, info := range models {
+		item := map[string]any{"id": info.ID, "object": "model", "owned_by": info.OwnedBy}
+		if info.Created > 0 {
+			item["created"] = info.Created
 		}
-	}
-
-	items := make([]map[string]any, len(allModels))
-	for i, model := range allModels {
-		id, _ := model["id"].(string)
-		item := map[string]any{
-			"id":     model["id"],
-			"object": model["object"],
+		if !minimal {
+			h.enrichOpenAIModelCapabilities(item, info, scope)
 		}
-		if created, exists := model["created"]; exists {
-			item["created"] = created
-		}
-		if ownedBy, exists := model["owned_by"]; exists {
-			item["owned_by"] = ownedBy
-		}
-		if !minimal && id != "" {
-			h.enrichOpenAIModelCapabilities(item, id, model, infoByID[id])
-		}
-		items[i] = item
+		items = append(items, item)
 	}
 	return items
 }
 
-func (h *OpenAIAPIHandler) enrichOpenAIModelCapabilities(item map[string]any, id string, raw map[string]any, info *registry.ModelInfo) {
-	if displayName := openAIModelDisplayName(raw, info); displayName != "" {
-		item["display_name"] = displayName
+func (h *OpenAIAPIHandler) enrichOpenAIModelCapabilities(item map[string]any, info *registry.ModelInfo, scope *sdkaccess.Scope) {
+	id := info.ID
+	if info.DisplayName != "" {
+		item["display_name"] = info.DisplayName
 	}
-	if ctxLen := openAIModelContextLength(raw, info); ctxLen > 0 {
-		item["context_length"] = ctxLen
+	if info.ContextLength > 0 {
+		item["context_length"] = info.ContextLength
 	}
-	if maxOut := openAIModelMaxCompletionTokens(raw, info); maxOut > 0 {
-		item["max_completion_tokens"] = maxOut
+	if info.MaxCompletionTokens > 0 {
+		item["max_completion_tokens"] = info.MaxCompletionTokens
 	}
-	endpoints := h.supportedEndpointsForModel(id, info)
-	if len(endpoints) > 0 {
-		item["supported_endpoints"] = endpoints
+	endpoints := h.supportedEndpointsForModel(id, info, scope)
+	item["supported_endpoints"] = endpoints
+	if len(endpoints) == 1 || slices.Contains(endpoints, "/v1/images/generations") {
+		item["preferred_endpoint"] = endpoints[0]
+	} else if slices.Contains(endpoints, info.PreferredEndpoint) {
+		item["preferred_endpoint"] = info.PreferredEndpoint
 	}
 	if modalities := openAIModelModalities(info, endpoints); modalities != nil {
 		item["modalities"] = modalities
@@ -105,54 +94,7 @@ func openAIModelImageGeneration(id string, endpoints []string) map[string]any {
 	return nil
 }
 
-func openAIModelDisplayName(raw map[string]any, info *registry.ModelInfo) string {
-	if info != nil && strings.TrimSpace(info.DisplayName) != "" {
-		return strings.TrimSpace(info.DisplayName)
-	}
-	if v, ok := raw["display_name"].(string); ok && strings.TrimSpace(v) != "" {
-		return strings.TrimSpace(v)
-	}
-	return ""
-}
-
-func openAIModelContextLength(raw map[string]any, info *registry.ModelInfo) int {
-	if info != nil {
-		if info.MaxContextLength > 0 {
-			return info.MaxContextLength
-		}
-		if info.ContextLength > 0 {
-			return info.ContextLength
-		}
-	}
-	for _, key := range []string{"max_context_length", "context_length"} {
-		if v := intFromModelMap(raw, key); v > 0 {
-			return v
-		}
-	}
-	return 0
-}
-
-func openAIModelMaxCompletionTokens(raw map[string]any, info *registry.ModelInfo) int {
-	if info != nil && info.MaxCompletionTokens > 0 {
-		return info.MaxCompletionTokens
-	}
-	return intFromModelMap(raw, "max_completion_tokens")
-}
-
-func intFromModelMap(raw map[string]any, key string) int {
-	switch v := raw[key].(type) {
-	case int:
-		return v
-	case int64:
-		return int(v)
-	case float64:
-		return int(v)
-	default:
-		return 0
-	}
-}
-
-func (h *OpenAIAPIHandler) supportedEndpointsForModel(id string, info *registry.ModelInfo) []string {
+func (h *OpenAIAPIHandler) supportedEndpointsForModel(id string, info *registry.ModelInfo, scope *sdkaccess.Scope) []string {
 	if (info != nil && info.Type == registry.OpenAIImageModelType) || handlers.IsImageOnlyModel(id) {
 		return []string{"/v1/images/generations", "/v1/images/edits"}
 	}
@@ -165,7 +107,7 @@ func (h *OpenAIAPIHandler) supportedEndpointsForModel(id string, info *registry.
 
 	supportsDecisions := false
 	if h != nil && h.AuthManager != nil {
-		supportsDecisions = len(h.AuthManager.DecisionsProvidersForModel(id)) > 0
+		supportsDecisions = len(h.AuthManager.DecisionsProvidersForScope(id, scope)) > 0
 	} else if info != nil && info.SupportsDecisions {
 		supportsDecisions = true
 	}
@@ -237,6 +179,9 @@ func openAIModelReasoning(info *registry.ModelInfo) map[string]any {
 		out["min_budget"] = th.Min
 		out["max_budget"] = th.Max
 	}
+	if th.Adaptive {
+		out["adaptive"] = true
+	}
 	if th.ZeroAllowed {
 		out["zero_allowed"] = true
 	}
@@ -287,7 +232,7 @@ func prefersJSONGuide(c *gin.Context) bool {
 // at GET /v1 and GET /v1/guide for agents and human operators.
 func (h *OpenAIAPIHandler) OpenAIGuide(c *gin.Context) {
 	base := requestPublicBaseURL(c)
-	items := h.buildOpenAIModelListItems(h.Models(), false)
+	items := h.buildOpenAIModelListItems(c, false)
 
 	counts := map[string]int{}
 	for _, item := range items {
@@ -340,9 +285,13 @@ func (h *OpenAIAPIHandler) OpenAIGuide(c *gin.Context) {
 				"fields": []string{
 					"id", "object", "created", "owned_by", "display_name",
 					"context_length", "max_completion_tokens",
-					"modalities", "supported_endpoints", "reasoning", "image_generation",
+					"modalities", "supported_endpoints", "preferred_endpoint", "reasoning", "image_generation",
 				},
-				"rule": "Always check supported_endpoints before calling a model; specialized models only accept their listed endpoints.",
+				"preferred_endpoint": "Recommended public protocol when authorized routes agree. Choose the operation using supported_endpoints.",
+				"reasoning":          "Optional levels, min_budget, max_budget, zero_allowed, adaptive. Adaptive effort and budgets can coexist.",
+				"access":             "Only authorized routes contribute. Hidden detail IDs return 404. Forbidden requests return 403 model_access_denied.",
+				"validation":         "Echo the ETag verbatim in If-None-Match on GET /v1/models. A 304 retains the cached catalog for this key.",
+				"rule":               "Always check supported_endpoints before calling a model; specialized models only accept their listed endpoints.",
 			},
 			"features": gin.H{
 				"reasoning_suffix": "Append (<level>) or (<token_budget>) to any model ID with reasoning metadata, e.g. model(high) or model(none) when zero_allowed is true.",
@@ -367,11 +316,12 @@ func (h *OpenAIAPIHandler) OpenAIGuide(c *gin.Context) {
 		fmt.Fprintf(&b, "- `%s %s` — %s\n", ep["method"], ep["path"], ep["purpose"])
 	}
 	b.WriteString("\n## Model Discovery & Capabilities\n\n")
-	fmt.Fprintf(&b, "Call `GET %s/v1/models` to get the live model catalog (pass `?minimal=true` for bare OpenAI `{id, object, created, owned_by}` entries, or `GET %s/v1/models/<id>` for one model). Each entry includes:\n\n", base, base)
+	fmt.Fprintf(&b, "Call `GET %s/v1/models` to get the live model catalog (pass `?minimal=true` for bare OpenAI `{id, object, created, owned_by}` entries, or `GET %s/v1/models/<id>` for one model). Only routes authorized for your key contribute. Hidden model details return 404. Forbidden execution returns 403 with code model_access_denied. Cache the catalog separately per key and send its ETag in If-None-Match. Keep the cached catalog on 304. Each entry can include:\n\n", base, base)
 	b.WriteString("- `supported_endpoints`: exact `/v1/*` paths the model accepts. Always check this before routing (e.g. image models only accept `/v1/images/*`, decision-only models only accept `/v1/decisions`).\n")
+	b.WriteString("- `preferred_endpoint`: recommended public protocol when authorized routes agree. Select generation or editing by operation.\n")
 	b.WriteString("- `context_length`, `max_completion_tokens`: token limits when known.\n")
 	b.WriteString("- `modalities`: `{input, output}` modalities (e.g. `text`, `image`).\n")
-	b.WriteString("- `reasoning`: supported thinking `levels` (and/or `min_budget`/`max_budget`, `zero_allowed`).\n")
+	b.WriteString("- `reasoning`: supported thinking `levels` (and/or `min_budget`/`max_budget`, `zero_allowed`). `adaptive: true` indicates adaptive effort support, which can coexist with budgets.\n")
 	b.WriteString("- `image_generation`: for image models, supported `sizes`, `aspect_ratios`, `qualities`, `backgrounds`, `output_formats`, `output_compression`, `moderation`, `input_fidelity`, `response_formats`, `partial_images`, `streaming`, `edit_mask`, and `multi_image_edits`.\n\n")
 	b.WriteString("## Reasoning Controls & Translation\n\n")
 	b.WriteString("- Any model listing `/v1/chat/completions`, `/v1/responses`, and `/v1/messages` can be called via whichever protocol your client prefers.\n")

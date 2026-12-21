@@ -29,6 +29,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
+	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	cliproxysession "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
@@ -463,6 +464,10 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 	ctx = withAntigravityRequestCredentialTracking(ctx, req, opts)
 	ctx = withAntigravityAttemptedModels(ctx)
 	normalized := m.normalizeProviders(providers)
+	normalized, errScope := m.scopedProviders(ctx, normalized, req, opts)
+	if errScope != nil {
+		return cliproxyexecutor.Response{}, errScope
+	}
 	if len(normalized) == 0 {
 		return cliproxyexecutor.Response{}, &Error{Code: "provider_not_found", Message: "no provider supplied"}
 	}
@@ -666,6 +671,10 @@ func (m *Manager) ExecuteCount(ctx context.Context, providers []string, req clip
 	ctx = withAntigravityRequestCredentialTracking(ctx, req, opts)
 	ctx = withAntigravityAttemptedModels(ctx)
 	normalized := m.normalizeProviders(providers)
+	normalized, errScope := m.scopedProviders(ctx, normalized, req, opts)
+	if errScope != nil {
+		return cliproxyexecutor.Response{}, errScope
+	}
 	if len(normalized) == 0 {
 		return cliproxyexecutor.Response{}, &Error{Code: "provider_not_found", Message: "no provider supplied"}
 	}
@@ -768,6 +777,10 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 		}
 	}
 	normalized := m.normalizeProviders(providers)
+	normalized, errScope := m.scopedProviders(ctx, normalized, req, opts)
+	if errScope != nil {
+		return nil, errScope
+	}
 	if len(normalized) == 0 {
 		return nil, &Error{Code: "provider_not_found", Message: "no provider supplied"}
 	}
@@ -1556,6 +1569,9 @@ func antigravityScrubbingExecutorForRequest(executor ProviderExecutor, opts clip
 
 // prepareRequestAfterAuth plans the upstream route before passing its format to the optional interceptor.
 func prepareRequestAfterAuth(ctx context.Context, executor ProviderExecutor, auth *Auth, provider string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, requestedModel string) (cliproxyexecutor.Request, cliproxyexecutor.Options, error) {
+	if scope := sdkaccess.ScopeFromContext(ctx); scope != nil && (!scopeAllows(scope, auth, requestedModel) || canonicalSchedulingProvider(provider) != canonicalSchedulingProvider(executorKeyFromAuth(auth))) {
+		return req, opts, accessDenied()
+	}
 	scrubExec := antigravityScrubbingExecutorForRequest(executor, opts)
 	if errOwnership := verifyAntigravityRequestCredentialForExecutor(ctx, provider, scrubExec, auth, false); errOwnership != nil {
 		return req, opts, errOwnership
@@ -2130,7 +2146,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 			var resp cliproxyexecutor.Response
 			errExec := errIntercept
 			if errExec == nil {
-				resp, errExec = executor.Execute(execCtx, auth, execReq, execOpts)
+				resp, errExec = dispatchAuthorized(execCtx, auth, routeModel, execReq, execOpts, executor.Execute)
 			}
 			syncActiveAuth()
 			errExec = markUpstreamExecutionAttemptFromContext(execCtx, errExec)
@@ -2158,7 +2174,7 @@ func (m *Manager) executeMixedOnce(ctx context.Context, providers []string, req 
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
 					attemptStart = startRetry
-					resp, errExec = executor.Execute(execCtx, auth, execReq, execOpts)
+					resp, errExec = dispatchAuthorized(execCtx, auth, routeModel, execReq, execOpts, executor.Execute)
 					syncActiveAuth()
 					errExec = markUpstreamExecutionAttemptFromContext(execCtx, errExec)
 					if !executorReportsAntigravityBusinessAttempt(executor) && (errExec == nil || hasUpstreamExecutionAttempt(errExec)) {
@@ -2489,7 +2505,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 			var resp cliproxyexecutor.Response
 			errExec := errIntercept
 			if errExec == nil {
-				resp, errExec = executor.CountTokens(execCtx, auth, execReq, execOpts)
+				resp, errExec = dispatchAuthorized(execCtx, auth, routeModel, execReq, execOpts, executor.CountTokens)
 			}
 			syncActiveAuth()
 			errExec = markUpstreamExecutionAttemptFromContext(execCtx, errExec)
@@ -2516,7 +2532,7 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 					executionSeq = m.nextExecutionSeq()
 					startRetry := time.Now()
 					attemptStart = startRetry
-					resp, errExec = executor.CountTokens(execCtx, auth, execReq, execOpts)
+					resp, errExec = dispatchAuthorized(execCtx, auth, routeModel, execReq, execOpts, executor.CountTokens)
 					syncActiveAuth()
 					errExec = markUpstreamExecutionAttemptFromContext(execCtx, errExec)
 					if !executorReportsAntigravityBusinessAttempt(executor) && (errExec == nil || hasUpstreamExecutionAttempt(errExec)) {

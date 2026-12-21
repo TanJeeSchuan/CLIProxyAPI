@@ -517,6 +517,18 @@ func accessAuthMiddleware(manager *sdkaccess.Manager, realtimeError bool) gin.Ha
 		result, err := manager.Authenticate(c.Request.Context(), c.Request)
 		if err == nil {
 			if result != nil {
+				if result.Scope != nil {
+					switch c.Request.Method + " " + c.FullPath() {
+					case "GET /v1", "GET /v1/", "GET /v1/guide", "GET /v1/models", "GET /v1/models/*model",
+						"POST /v1/chat/completions", "POST /v1/completions", "POST /v1/responses", "POST /v1/responses/compact",
+						"POST /v1/messages", "POST /v1/messages/count_tokens", "POST /v1/decisions", "POST /v1/images/generations", "POST /v1/images/edits":
+					default:
+						c.Abort()
+						c.Data(http.StatusForbidden, "application/json", []byte(sdkaccess.DeniedBody))
+						return
+					}
+					c.Request = c.Request.WithContext(sdkaccess.WithScope(c.Request.Context(), result.Scope))
+				}
 				c.Set("userApiKey", result.Principal)
 				c.Set("accessProvider", result.Provider)
 				if len(result.Metadata) > 0 {

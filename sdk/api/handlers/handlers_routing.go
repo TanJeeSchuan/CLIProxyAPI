@@ -9,6 +9,7 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
+	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 
 	. "github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
@@ -208,7 +209,7 @@ func (h *BaseAPIHandler) providersForExecution(modelName, originalRequestedModel
 		return []string{routeDecision.Provider}, normalizedModel, nil
 	}
 	providers, model, errMsg := h.getRequestDetailsWithOptions(modelName, allowImageModel, execOptions.AllowSpeechModel)
-	if len(requestContexts) > 0 && h != nil && h.AuthManager != nil && errMsg != nil && errMsg.StatusCode == http.StatusBadRequest && len(RegisteredModelProviders(modelName, thinking.ParseSuffix(modelName).ModelName)) == 0 {
+	if len(requestContexts) > 0 && sdkaccess.ScopeFromContext(requestContexts[0]) == nil && h != nil && h.AuthManager != nil && errMsg != nil && errMsg.StatusCode == http.StatusBadRequest && len(RegisteredModelProviders(modelName, thinking.ParseSuffix(modelName).ModelName)) == 0 {
 		h.AuthManager.EnsureLazyAntigravityCatalog(requestContexts[0], modelName)
 		return h.getRequestDetailsWithOptions(modelName, allowImageModel, execOptions.AllowSpeechModel)
 	}
@@ -430,6 +431,10 @@ func modelRoutersEnabled(host PluginModelRouterHost, skipPluginID string) bool {
 
 func (h *BaseAPIHandler) applyModelRouter(ctx context.Context, handlerType, modelName string, rawJSON []byte, stream bool, alt string, execOptions modelExecutionOptions) modelRouteDecision {
 	var decision modelRouteDecision
+	// A direct plugin route bypasses credential selection. Scoped callers use registered routes only.
+	if sdkaccess.ScopeFromContext(ctx) != nil {
+		return decision
+	}
 	host := h.modelRouterHost()
 	if host == nil || !modelRoutersEnabled(host, execOptions.SkipRouterPluginID) {
 		return decision

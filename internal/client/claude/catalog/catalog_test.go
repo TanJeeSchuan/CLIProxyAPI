@@ -135,7 +135,7 @@ func TestFetchCatalogOAuthPaginationAndCapabilities(t *testing.T) {
 	if !slices.Equal(sonnet46.SupportedInputModalities, []string{"text", "image", "pdf"}) {
 		t.Fatalf("claude-sonnet-4-6 modalities = %v", sonnet46.SupportedInputModalities)
 	}
-	if sonnet46.Thinking == nil || !slices.Equal(sonnet46.Thinking.Levels, []string{"low", "medium", "high", "max"}) || !sonnet46.Thinking.ZeroAllowed || sonnet46.Thinking.Max <= 0 {
+	if sonnet46.Thinking == nil || !sonnet46.Thinking.Adaptive || !slices.Equal(sonnet46.Thinking.Levels, []string{"low", "medium", "high", "max"}) || !sonnet46.Thinking.ZeroAllowed || sonnet46.Thinking.Max <= 0 {
 		t.Fatalf("claude-sonnet-4-6 thinking = %+v", sonnet46.Thinking)
 	}
 
@@ -145,7 +145,7 @@ func TestFetchCatalogOAuthPaginationAndCapabilities(t *testing.T) {
 	}
 
 	opus45 := models[byID["claude-opus-4-5-20251101"]]
-	if opus45.Thinking == nil || !slices.Equal(opus45.Thinking.Levels, []string{"low", "medium", "high"}) || !opus45.Thinking.ZeroAllowed {
+	if opus45.Thinking == nil || opus45.Thinking.Adaptive || !slices.Equal(opus45.Thinking.Levels, []string{"low", "medium", "high"}) || !opus45.Thinking.ZeroAllowed {
 		t.Fatalf("claude-opus-4-5-20251101 thinking = %+v", opus45.Thinking)
 	}
 

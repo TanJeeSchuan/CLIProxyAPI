@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
@@ -92,6 +93,9 @@ func validateStartupConfig(data []byte, optional bool) (*startupConfig, error) {
 		return nil, fmt.Errorf("parse config payload: %w", err)
 	}
 
+	if errValidate := sdkaccess.ValidateKeys(cfg.APIKeys, cfg.ScopedAPIKeys); errValidate != nil {
+		return nil, errValidate
+	}
 	if errValidate := validateTrustedProxies(cfg.TrustedProxies); errValidate != nil {
 		return nil, errValidate
 	}

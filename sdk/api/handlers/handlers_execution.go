@@ -11,6 +11,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
+	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	coreusage "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
@@ -62,6 +63,10 @@ func (h *BaseAPIHandler) executeWithAuthManagerFormats(ctx context.Context, entr
 	responseProtocol := modelExecutionResponseProtocol(entryProtocol, exitProtocol)
 	if errMsg := validateNativeInteractionsExecution(entryProtocol, execOptions, routeDecision); errMsg != nil {
 		return nil, nil, errMsg
+	}
+	if sdkaccess.ScopeFromContext(ctx) != nil && (routeDecision.ExecutorPluginID != "" || h.AuthManager.HomeEnabled()) {
+		denied := directTerminationError(http.StatusForbidden, nil, []byte(sdkaccess.DeniedBody))
+		return nil, nil, denied
 	}
 	if routeDecision.ExecutorPluginID != "" {
 		return h.executeWithPluginExecutor(ctx, entryProtocol, responseProtocol, modelName, originalRequestedModel, rawJSON, alt, routeDecision.ExecutorPluginID, execOptions)
@@ -167,6 +172,10 @@ func (h *BaseAPIHandler) executeCountWithAuthManager(ctx context.Context, handle
 	var routeDecision modelRouteDecision
 	if !h.isHomeLocalExecutorModel(modelName) {
 		routeDecision = h.applyModelRouter(ctx, handlerType, modelName, rawJSON, false, alt, execOptions)
+	}
+	if sdkaccess.ScopeFromContext(ctx) != nil && (routeDecision.ExecutorPluginID != "" || h.AuthManager.HomeEnabled()) {
+		denied := directTerminationError(http.StatusForbidden, nil, []byte(sdkaccess.DeniedBody))
+		return nil, nil, denied
 	}
 	if routeDecision.ExecutorPluginID != "" {
 		return h.countWithPluginExecutor(ctx, handlerType, modelName, originalRequestedModel, rawJSON, alt, routeDecision.ExecutorPluginID, execOptions)

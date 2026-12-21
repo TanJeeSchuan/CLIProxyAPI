@@ -1,6 +1,9 @@
 package handlers
 
 import (
+	"crypto/sha256"
+	stdjson "encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"strings"
@@ -1148,7 +1151,7 @@ func (h *BaseAPIHandler) WriteModelListResponse(c *gin.Context, sourceFormat str
 		body = cloneBytes(v)
 	default:
 		var errMarshal error
-		body, errMarshal = json.Marshal(payload)
+		body, errMarshal = stdjson.Marshal(payload)
 		if errMarshal != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": errMarshal.Error()})
 			return
@@ -1233,6 +1236,23 @@ func (h *BaseAPIHandler) WriteModelListResponse(c *gin.Context, sourceFormat str
 			return
 		}
 		body = selected
+	}
+	if c.Request != nil && c.Request.Method == http.MethodGet && (c.Request.URL.Path == "/v1/models" || strings.HasPrefix(c.Request.URL.Path, "/v1/models/")) {
+		tag := fmt.Sprintf(`W/"%x"`, sha256.Sum256(body))
+		c.Header("ETag", tag)
+		c.Header("Cache-Control", "private, no-cache")
+		c.Writer.Header().Add("Vary", "User-Agent, Anthropic-Version")
+		for _, line := range c.Request.Header.Values("If-None-Match") {
+			for _, candidate := range strings.Split(line, ",") {
+				candidate = strings.TrimSpace(candidate)
+				if candidate == "*" || strings.TrimPrefix(candidate, "W/") == tag[2:] {
+					c.Writer.Header().Del("Content-Length")
+					lifecycle.complete(pluginapi.RequestCompletionSucceeded, http.StatusNotModified, nil)
+					c.Status(http.StatusNotModified)
+					return
+				}
+			}
+		}
 	}
 	lifecycle.complete(pluginapi.RequestCompletionSucceeded, http.StatusOK, nil)
 	if c.Writer.Header().Get("Content-Type") == "" {

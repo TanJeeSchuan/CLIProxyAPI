@@ -17,6 +17,7 @@ import (
 	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
+	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	cliproxysession "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/session"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
@@ -111,6 +112,7 @@ type credentialPolicyContextKey struct{}
 type codexDecisionsContextKey struct{}
 
 type authSelectionEligibility struct {
+	scope                     *sdkaccess.Scope
 	decisions                 bool
 	codexDecisions            internalconfig.DecisionsConfig
 	requiredKind              string
@@ -172,6 +174,7 @@ func (m *Manager) HasImageGenerationEnabledOverride() bool {
 
 func authSelectionEligibilityForRequest(ctx context.Context, opts cliproxyexecutor.Options) authSelectionEligibility {
 	eligibility := authSelectionEligibility{
+		scope:                     sdkaccess.ScopeFromContext(ctx),
 		decisions:                 opts.SourceFormat == translator.FormatOpenAIDecisions,
 		disallowFreeAuth:          disallowFreeAuthFromMetadata(opts.Metadata),
 		requireImageGeneration:    requireImageGenerationFromMetadata(opts.Metadata),
@@ -201,6 +204,9 @@ func (e authSelectionEligibility) allows(auth *Auth, model string) bool {
 	if auth == nil {
 		return false
 	}
+	if !scopeAllows(e.scope, auth, model) {
+		return false
+	}
 	if e.requiredKind != "" && auth.AuthKind() != e.requiredKind {
 		return false
 	}
@@ -228,11 +234,14 @@ func (e authSelectionEligibility) allows(auth *Auth, model string) bool {
 
 // DecisionsProvidersForModel resolves the public name against each credential's own routes.
 func (m *Manager) DecisionsProvidersForModel(model string) []string {
+	return m.DecisionsProvidersForScope(model, nil)
+}
+func (m *Manager) DecisionsProvidersForScope(model string, scope *sdkaccess.Scope) []string {
 	if m == nil || strings.TrimSpace(model) == "" {
 		return nil
 	}
 	reg := registry.GetGlobalRegistry()
-	eligibility := authSelectionEligibility{decisions: true, codexDecisions: m.runtimeConfigSnapshot().Decisions}
+	eligibility := authSelectionEligibility{scope: scope, decisions: true, codexDecisions: m.runtimeConfigSnapshot().Decisions}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var providers []string

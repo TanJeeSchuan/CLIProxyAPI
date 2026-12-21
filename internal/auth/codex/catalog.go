@@ -33,9 +33,9 @@ const (
 // Catalog is an immutable per-account snapshot of models returned by ChatGPT's
 // /backend-api/codex/models endpoint, plus Codex built-in image models.
 type Catalog struct {
-	models    []*registry.ModelInfo
-	ids       []string
-	fetchedAt time.Time
+	models      []*registry.ModelInfo
+	fingerprint []string
+	fetchedAt   time.Time
 }
 
 type upstreamCatalogResponse struct {
@@ -58,17 +58,22 @@ type upstreamCatalogModel struct {
 // NewCatalog builds an immutable Catalog snapshot from model definitions.
 func NewCatalog(models []*registry.ModelInfo, fetchedAt time.Time) *Catalog {
 	cloned := cloneCatalogModels(models)
-	ids := make([]string, 0, len(cloned))
+	fp := make([]string, 0, len(cloned))
 	for _, m := range cloned {
 		if m != nil && strings.TrimSpace(m.ID) != "" {
-			ids = append(ids, strings.ToLower(strings.TrimSpace(m.ID)))
+			// Discovery time is synthetic for new models. Ignore it on refresh.
+			snapshot := *m
+			snapshot.Created = 0
+			snapshot.ID = strings.ToLower(strings.TrimSpace(m.ID))
+			encoded, _ := json.Marshal(snapshot)
+			fp = append(fp, string(encoded))
 		}
 	}
-	slices.Sort(ids)
+	slices.Sort(fp)
 	return &Catalog{
-		models:    cloned,
-		ids:       ids,
-		fetchedAt: fetchedAt,
+		models:      cloned,
+		fingerprint: fp,
+		fetchedAt:   fetchedAt,
 	}
 }
 
@@ -96,7 +101,7 @@ func (c *Catalog) NeedsRefresh(now time.Time) bool {
 	return !now.Before(c.fetchedAt.Add(CatalogMaxAge / 2))
 }
 
-// SameModels reports whether two catalogs expose the exact same sorted model ID set.
+// SameModels reports whether two catalogs expose the same models and capabilities.
 func (c *Catalog) SameModels(other *Catalog) bool {
 	if c == nil && other == nil {
 		return true
@@ -104,7 +109,7 @@ func (c *Catalog) SameModels(other *Catalog) bool {
 	if c == nil || other == nil {
 		return false
 	}
-	return slices.Equal(c.ids, other.ids)
+	return slices.Equal(c.fingerprint, other.fingerprint)
 }
 
 // FetchCatalog fetches the live per-account model directory from ChatGPT's

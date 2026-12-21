@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	responsesconverter "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/openai/openai/responses"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
+	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 )
 
@@ -65,8 +67,27 @@ func (h *OpenAIAPIHandler) Models() []map[string]any {
 func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 	if _, ok := c.Request.URL.Query()["client_version"]; ok {
 		clientVersion := c.Query("client_version")
-		catalog := h.codexClientModelsResponse(clientVersion)
-		h.ApplyDecisionsModelCapabilities(c, catalog, nil)
+		var catalog map[string]any
+		if sdkaccess.ScopeFromContext(c.Request.Context()) != nil {
+			// Codex templates look up global metadata. Build scoped entries only from permitted routes.
+			entries := h.buildOpenAIModelListItems(c, false)
+			for _, entry := range entries {
+				entry["slug"] = entry["id"]
+				if v, ok := entry["context_length"]; ok {
+					entry["context_window"] = v
+				}
+				if mods, ok := entry["modalities"].(map[string][]string); ok {
+					entry["input_modalities"] = mods["input"]
+				}
+				if eps, ok := entry["supported_endpoints"].([]string); ok && slices.Contains(eps, "/v1/decisions") {
+					entry["supports_decisions"] = true
+				}
+			}
+			catalog = gin.H{"models": entries}
+		} else {
+			catalog = h.codexClientModelsResponse(clientVersion)
+			h.ApplyDecisionsModelCapabilities(c, catalog, nil)
+		}
 		body, errMarshal := codexmodels.MarshalCompact(catalog)
 		if errMarshal != nil {
 			c.JSON(http.StatusInternalServerError, handlers.ErrorResponse{
@@ -81,10 +102,8 @@ func (h *OpenAIAPIHandler) OpenAIModels(c *gin.Context) {
 		return
 	}
 
-	// Get all available models
-	allModels := h.Models()
 	minimal := strings.EqualFold(strings.TrimSpace(c.Query("minimal")), "true") || strings.TrimSpace(c.Query("minimal")) == "1"
-	filteredModels := h.buildOpenAIModelListItems(allModels, minimal)
+	filteredModels := h.buildOpenAIModelListItems(c, minimal)
 
 	c.Header("Link", "<"+openAIGuidePath+">; rel=\"describedby\"")
 	payload := gin.H{

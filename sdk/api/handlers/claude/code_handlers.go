@@ -28,6 +28,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
+	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
@@ -159,6 +160,21 @@ func rewriteClaudeDDModelInBody(rawJSON []byte) []byte {
 // Parameters:
 //   - c: The Gin context for the request.
 func (h *ClaudeCodeAPIHandler) ClaudeModels(c *gin.Context) {
+	if scope := sdkaccess.ScopeFromContext(c.Request.Context()); scope != nil {
+		models := make([]map[string]any, 0)
+		for _, info := range h.AuthManager.CatalogModels(scope) {
+			item := map[string]any{"id": info.ID, "type": "model", "display_name": info.DisplayName}
+			if info.ContextLength > 0 {
+				item["max_input_tokens"] = info.ContextLength
+			}
+			if info.MaxCompletionTokens > 0 {
+				item["max_tokens"] = info.MaxCompletionTokens
+			}
+			models = append(models, item)
+		}
+		h.WriteModelListResponse(c, h.HandlerType(), claudemodels.BuildResponse(models, true))
+		return
+	}
 	cfg := h.CurrentConfig()
 	disableCloaking := cfg != nil && cfg.ClaudeCode.DisableCloakingModelList
 	h.WriteModelListResponse(c, h.HandlerType(), claudemodels.BuildResponse(h.Models(), disableCloaking))

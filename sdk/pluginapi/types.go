@@ -207,6 +207,8 @@ const (
 
 // ModelInfo describes a model contributed by a plugin.
 type ModelInfo struct {
+	// PreferredEndpoint is a public gateway path, never an upstream URL.
+	PreferredEndpoint string `json:"preferred_endpoint,omitempty"`
 	// ID is the stable model identifier used in API requests.
 	ID string
 	// Object is the API object type, usually "model".

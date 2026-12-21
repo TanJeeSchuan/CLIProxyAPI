@@ -15,6 +15,7 @@ type Provider interface {
 
 // Result conveys authentication outcome.
 type Result struct {
+	Scope     *Scope
 	Provider  string
 	Principal string
 	Metadata  map[string]string

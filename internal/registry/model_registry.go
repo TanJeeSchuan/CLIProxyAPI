@@ -40,6 +40,7 @@ type NativeCapabilities struct {
 
 // ModelInfo represents information about an available model
 type ModelInfo struct {
+	PreferredEndpoint string `json:"-"`
 	// ID is the unique identifier for the model
 	ID string `json:"id"`
 	// SourceModelID identifies the provider model behind this published route.
@@ -151,6 +152,7 @@ type availableModelsCacheEntry struct {
 // ThinkingSupport describes a model family's supported internal reasoning budget range.
 // Values are interpreted in provider-native token units.
 type ThinkingSupport struct {
+	Adaptive bool `json:"adaptive,omitempty" yaml:"adaptive,omitempty"`
 	// Min is the minimum allowed thinking budget (inclusive).
 	Min int `json:"min,omitempty" yaml:"min,omitempty"`
 	// Max is the maximum allowed thinking budget (inclusive).
@@ -2413,4 +2415,41 @@ func (r *ModelRegistry) ClientRegistrationEpoch(clientID string) uint64 {
 func (r *ModelRegistry) GetModelsForClient(clientID string) []*ModelInfo {
 	models, _ := r.GetModelsAndEpochForClient(clientID)
 	return models
+}
+
+// AvailableRoutes returns individual registrations before merging equal public IDs.
+// Iteration by client ID makes metadata selection stable across registry rebuilds.
+func (r *ModelRegistry) AvailableRoutes(allow func(clientID, modelID string) bool) []*ModelInfo {
+	now := r.now()
+	r.mutex.RLock()
+	defer r.mutex.RUnlock()
+	var routes []*ModelInfo
+	for _, client := range slices.Sorted(maps.Keys(r.clientModelInfos)) {
+		for id, info := range r.clientModelInfos[client] {
+			reg := r.models[id]
+			if reg == nil || info == nil || !allow(client, id) {
+				continue
+			}
+			if reason, _, active := clientSuspensionActive(reg, client, now); active && !isQuotaSuspension(reason) {
+				continue
+			}
+			route := cloneModelInfo(info)
+			if route.PreferredEndpoint == "" {
+				switch r.clientProviders[client] {
+				case "claude":
+					route.PreferredEndpoint = "/v1/messages"
+				case "codex", "meta", "xai":
+					route.PreferredEndpoint = "/v1/responses"
+				case "kimi", "kimi-ai", "kimi.com", "kimi.ai", "openai", "openai-compatibility":
+					route.PreferredEndpoint = "/v1/chat/completions"
+				default:
+					if info.Type == "openai-compatibility" {
+						route.PreferredEndpoint = "/v1/chat/completions"
+					}
+				}
+			}
+			routes = append(routes, route)
+		}
+	}
+	return routes
 }

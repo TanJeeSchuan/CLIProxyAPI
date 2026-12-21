@@ -17,20 +17,26 @@ func Register(cfg *sdkconfig.SDKConfig) {
 	}
 
 	keys := normalizeKeys(cfg.APIKeys)
-	if len(keys) == 0 {
+	if len(keys) == 0 && len(cfg.ScopedAPIKeys) == 0 {
 		sdkaccess.UnregisterProvider(sdkaccess.AccessProviderTypeConfigAPIKey)
 		return
 	}
 
-	sdkaccess.RegisterProvider(
-		sdkaccess.AccessProviderTypeConfigAPIKey,
-		newProvider(sdkaccess.DefaultAccessProviderName, keys),
-	)
+	p := newProvider(sdkaccess.DefaultAccessProviderName, keys)
+	for _, k := range cfg.ScopedAPIKeys {
+		key := strings.TrimSpace(k.Key)
+		if _, dup := p.keys[key]; dup {
+			p.keys[key] = new(sdkaccess.Scope)
+			continue
+		}
+		p.keys[key] = &k.Allow
+	}
+	sdkaccess.RegisterProvider(sdkaccess.AccessProviderTypeConfigAPIKey, p)
 }
 
 type provider struct {
 	name string
-	keys map[string]struct{}
+	keys map[string]*sdkaccess.Scope
 }
 
 func newProvider(name string, keys []string) *provider {
@@ -38,9 +44,9 @@ func newProvider(name string, keys []string) *provider {
 	if providerName == "" {
 		providerName = sdkaccess.DefaultAccessProviderName
 	}
-	keySet := make(map[string]struct{}, len(keys))
+	keySet := make(map[string]*sdkaccess.Scope, len(keys))
 	for _, key := range keys {
-		keySet[key] = struct{}{}
+		keySet[key] = nil
 	}
 	return &provider{name: providerName, keys: keySet}
 }
@@ -89,8 +95,9 @@ func (p *provider) Authenticate(_ context.Context, r *http.Request) (*sdkaccess.
 		if candidate.value == "" {
 			continue
 		}
-		if _, ok := p.keys[candidate.value]; ok {
+		if scope, ok := p.keys[candidate.value]; ok {
 			return &sdkaccess.Result{
+				Scope:     scope,
 				Provider:  p.Identifier(),
 				Principal: candidate.value,
 				Metadata: map[string]string{

@@ -137,6 +137,7 @@ func catalogModelFingerprint(m *registry.ModelInfo) string {
 		b.WriteString(strconv.Itoa(m.Thinking.Max))
 		b.WriteByte(':')
 		b.WriteString(strconv.FormatBool(m.Thinking.ZeroAllowed))
+		b.WriteString(strconv.FormatBool(m.Thinking.Adaptive))
 	}
 	return b.String()
 }
@@ -386,6 +387,7 @@ func applyLiveThinkingCapabilities(info *registry.ModelInfo, caps *upstreamModel
 	}
 	if caps.Thinking != nil && caps.Thinking.Types != nil {
 		types := caps.Thinking.Types
+		next.Adaptive = boolPtrTrue(&types.Adaptive)
 		if types.Disabled.Supported != nil {
 			next.ZeroAllowed = *types.Disabled.Supported
 		} else if existing != nil {
