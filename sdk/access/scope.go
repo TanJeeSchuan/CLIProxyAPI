@@ -5,6 +5,8 @@ import (
 	"errors"
 	"path"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // ScopedKey is an inbound secret. An empty allowlist grants no routes.
@@ -19,6 +21,30 @@ type Rule struct {
 	Provider string   `yaml:"provider" json:"provider"`
 	AuthKind string   `yaml:"auth-kind,omitempty" json:"auth-kind,omitempty"`
 	Models   []string `yaml:"models,omitempty" json:"models,omitempty"`
+}
+
+// Reject misspelled or empty restrictions instead of silently broadening access.
+func (r *Rule) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.MappingNode {
+		return errors.New("access.scoped-api-keys: expected allow rule")
+	}
+	for i := 0; i < len(node.Content); i += 2 {
+		key, value := node.Content[i].Value, node.Content[i+1]
+		switch key {
+		case "provider", "auth-kind":
+			if value.Tag != "!!str" || strings.TrimSpace(value.Value) == "" {
+				return errors.New("access.scoped-api-keys: expected nonempty provider or auth-kind")
+			}
+		case "models":
+			if value.Kind != yaml.SequenceNode || len(value.Content) == 0 {
+				return errors.New("access.scoped-api-keys: expected nonempty models list")
+			}
+		default:
+			return errors.New("access.scoped-api-keys: unknown allow rule field")
+		}
+	}
+	type plain Rule
+	return node.Decode((*plain)(r))
 }
 
 func ValidateKeys(keys []string, scoped []ScopedKey) error {

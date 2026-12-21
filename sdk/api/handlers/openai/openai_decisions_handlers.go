@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
@@ -66,7 +67,7 @@ func (h *OpenAIAPIHandler) Decisions(c *gin.Context) {
 // executeDecisions prefers the opt-in Codex pass-through for models it serves.
 func (h *OpenAIAPIHandler) executeDecisions(ctx context.Context, model string, raw []byte) ([]byte, http.Header, *interfaces.ErrorMessage) {
 	format := translator.FormatOpenAIDecisions.String()
-	if h.AuthManager.HomeEnabled() || !slices.Contains(h.AuthManager.DecisionsProvidersForModel(model), "codex") {
+	if h.AuthManager.HomeEnabled() || !slices.Contains(h.AuthManager.DecisionsProvidersForScope(model, access.ScopeFromContext(ctx)), "codex") {
 		return h.ExecuteWithAuthManager(ctx, format, model, raw, "")
 	}
 	resp, errMsg := h.ExecuteProtocolWithAuthManager(ctx, handlers.ProtocolExecutionRequest{

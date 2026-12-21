@@ -75,7 +75,7 @@ func (h *BaseAPIHandler) executeWithAuthManagerFormats(ctx context.Context, entr
 	var errMsg *interfaces.ErrorMessage
 	normalizedModel := modelName
 	if decisions {
-		providers, errMsg = h.decisionsModelProviders(modelName, execOptions.ForcedProvider)
+		providers, errMsg = h.decisionsModelProviders(ctx, modelName, execOptions.ForcedProvider)
 	} else {
 		providers, normalizedModel, errMsg = h.providersForExecution(modelName, originalRequestedModel, allowImageModel, routeDecision, execOptions, ctx)
 		providers = adjustExecutionProvidersForEntryProtocol(entryProtocol, providers)

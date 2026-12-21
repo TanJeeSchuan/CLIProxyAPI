@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -34,7 +35,7 @@ const (
 // /backend-api/codex/models endpoint, plus Codex built-in image models.
 type Catalog struct {
 	models      []*registry.ModelInfo
-	fingerprint []string
+	fingerprint []registry.ModelInfo
 	fetchedAt   time.Time
 }
 
@@ -58,18 +59,17 @@ type upstreamCatalogModel struct {
 // NewCatalog builds an immutable Catalog snapshot from model definitions.
 func NewCatalog(models []*registry.ModelInfo, fetchedAt time.Time) *Catalog {
 	cloned := cloneCatalogModels(models)
-	fp := make([]string, 0, len(cloned))
+	fp := make([]registry.ModelInfo, 0, len(cloned))
 	for _, m := range cloned {
 		if m != nil && strings.TrimSpace(m.ID) != "" {
 			// Discovery time is synthetic for new models. Ignore it on refresh.
 			snapshot := *m
 			snapshot.Created = 0
 			snapshot.ID = strings.ToLower(strings.TrimSpace(m.ID))
-			encoded, _ := json.Marshal(snapshot)
-			fp = append(fp, string(encoded))
+			fp = append(fp, snapshot)
 		}
 	}
-	slices.Sort(fp)
+	slices.SortFunc(fp, func(a, b registry.ModelInfo) int { return strings.Compare(a.ID, b.ID) })
 	return &Catalog{
 		models:      cloned,
 		fingerprint: fp,
@@ -109,7 +109,7 @@ func (c *Catalog) SameModels(other *Catalog) bool {
 	if c == nil || other == nil {
 		return false
 	}
-	return slices.Equal(c.fingerprint, other.fingerprint)
+	return reflect.DeepEqual(c.fingerprint, other.fingerprint)
 }
 
 // FetchCatalog fetches the live per-account model directory from ChatGPT's

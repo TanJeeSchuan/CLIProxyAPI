@@ -52,7 +52,7 @@ func (m *Manager) scopedProviders(ctx context.Context, providers []string, req e
 		if !slices.Contains(providers, provider) || slices.Contains(allowed, provider) || isAuthDisabled(a) {
 			continue
 		}
-		if !scopeAllows(scope, a, model) || !scopeAllows(scope, a, req.Model) || !m.authSupportsRouteModel(reg, a, model) {
+		if !scopeAllows(scope, a, model) || !scopeAllows(scope, a, req.Model) || !scopeAllows(scope, a, requestedModelAliasFromOptions(opts, req.Model)) || !m.authSupportsRouteModel(reg, a, model) {
 			continue
 		}
 		if eligibility.decisions && !eligibility.allows(a, model) {

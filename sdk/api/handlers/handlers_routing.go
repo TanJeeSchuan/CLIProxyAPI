@@ -111,7 +111,7 @@ func (h *BaseAPIHandler) validateDecisionsModel(model string) *interfaces.ErrorM
 	return h.validateSpeechOnlyModel(model, false)
 }
 
-func (h *BaseAPIHandler) decisionsModelProviders(model, forcedProvider string) ([]string, *interfaces.ErrorMessage) {
+func (h *BaseAPIHandler) decisionsModelProviders(ctx context.Context, model, forcedProvider string) ([]string, *interfaces.ErrorMessage) {
 	if errMsg := h.validateDecisionsModel(model); errMsg != nil {
 		return nil, errMsg
 	}
@@ -122,8 +122,12 @@ func (h *BaseAPIHandler) decisionsModelProviders(model, forcedProvider string) (
 		// Auth selection checks Decisions support within the forced provider.
 		return []string{provider}, nil
 	}
-	if providers := h.AuthManager.DecisionsProvidersForModel(model); len(providers) != 0 {
+	scope := sdkaccess.ScopeFromContext(ctx)
+	if providers := h.AuthManager.DecisionsProvidersForScope(model, scope); len(providers) != 0 {
 		return providers, nil
+	}
+	if scope != nil {
+		return nil, directTerminationError(http.StatusForbidden, nil, []byte(sdkaccess.DeniedBody))
 	}
 	return nil, &interfaces.ErrorMessage{StatusCode: http.StatusNotFound, Error: errors.New("no account supports /v1/decisions for the requested model")}
 }
@@ -209,7 +213,13 @@ func (h *BaseAPIHandler) providersForExecution(modelName, originalRequestedModel
 		return []string{routeDecision.Provider}, normalizedModel, nil
 	}
 	providers, model, errMsg := h.getRequestDetailsWithOptions(modelName, allowImageModel, execOptions.AllowSpeechModel)
-	if len(requestContexts) > 0 && sdkaccess.ScopeFromContext(requestContexts[0]) == nil && h != nil && h.AuthManager != nil && errMsg != nil && errMsg.StatusCode == http.StatusBadRequest && len(RegisteredModelProviders(modelName, thinking.ParseSuffix(modelName).ModelName)) == 0 {
+	if len(requestContexts) > 0 && sdkaccess.ScopeFromContext(requestContexts[0]) != nil {
+		if errMsg != nil {
+			return nil, "", directTerminationError(http.StatusForbidden, nil, []byte(sdkaccess.DeniedBody))
+		}
+		return providers, model, nil
+	}
+	if len(requestContexts) > 0 && h != nil && h.AuthManager != nil && errMsg != nil && errMsg.StatusCode == http.StatusBadRequest && len(RegisteredModelProviders(modelName, thinking.ParseSuffix(modelName).ModelName)) == 0 {
 		h.AuthManager.EnsureLazyAntigravityCatalog(requestContexts[0], modelName)
 		return h.getRequestDetailsWithOptions(modelName, allowImageModel, execOptions.AllowSpeechModel)
 	}
