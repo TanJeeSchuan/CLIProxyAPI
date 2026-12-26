@@ -1,0 +1,83 @@
+diff --git a/refresh_roster_test.go b/refresh_roster_test.go
+new file mode 100644
+index 0000000..ceb1599
+--- /dev/null
++++ b/refresh_roster_test.go
+@@ -0,0 +1,57 @@
++package main
++
++import (
++	"testing"
++	"time"
++
++	"github.com/router-for-me/CLIProxyAPI/v7/sdk/pluginapi"
++)
++
++func TestRefreshSkipsUsageOutsideRoster(t *testing.T) {
++	cfg := DefaultConfig()
++	now := time.Unix(1800000000, 0)
++	store := NewPluginState(cfg)
++	host := &fakeHostClient{authList: []pluginapi.HostAuthFileEntry{
++		{ID: "listed", AuthIndex: "idx-listed", Provider: "codex"},
++	}}
++	refresher := newAdmittedQuotaRefresherForTest(host, store, func() time.Time { return now })
++	t.Cleanup(refresher.Stop)
++	store.RecordCodexActivity(now)
++
++	// A rate limit creates a cache entry even when this account isn't on
++	// the scheduler's roster. A later success gives it a reset deadline.
++	HandleUsageFeedback(store, pluginapi.UsageRecord{
++		Provider: "codex", AuthID: "outside", Failed: true,
++		Failure: pluginapi.UsageFailure{StatusCode: 429, Body: `{"error":{"type":"usage_limit_reached","resets_in_seconds":60}}`},
++	}, now.Add(-3*time.Hour))
++	HandleUsageFeedback(store, pluginapi.UsageRecord{
++		Provider: "codex", AuthID: "outside",
++		ResponseHeaders: map[string][]string{
++			"X-Codex-Primary-Used-Percent":        {"5"},
++			"X-Codex-Primary-Reset-After-Seconds": {"3600"},
++		},
++	}, now.Add(-2*time.Hour))
++
++	// Only the listed account can advance a deadline on refresh.
++	reset := now.Add(5 * time.Minute)
++	store.UpsertQuota(AccountState{
++		AuthID: "listed", Provider: "codex", LastSuccessAt: now,
++		Quota: ParsedQuota{FiveHour: &QuotaWindow{ResetAt: reset}},
++	})
++	if err := refresher.RefreshDueOnce(); err != nil {
++		t.Fatal(err)
++	}
++	want := reset.Add(cfg.RefreshAfterResetDelay)
++	if wait, scheduled := refresher.nextRefreshLoopDelay(); !scheduled || wait != want.Sub(now) {
++		t.Errorf("next wake = (%s, %t), want %s for the listed account", wait, scheduled, want.Sub(now))
++	}
++	if due := store.DueAccounts(want); len(due) != 1 || due[0].AuthID != "listed" {
++		t.Errorf("expected only the listed account to become due, got %d accounts", len(due))
++	}
++
++	// Keeping observations allows the account to be refreshed upon admission.
++	store.ReplaceCPAAdmission(CPAAdmissionState{Observed: true, AuthIDs: map[string]struct{}{"outside": {}}})
++	if due := store.NextRefreshDueAt(now); !due.Equal(now) {
++		t.Errorf("newly admitted overdue account should wake now, got %v", due)
++	}
++}
+diff --git a/state.go b/state.go
+index ecc9d62..f1c4b7d 100644
+--- a/state.go
++++ b/state.go
+@@ -693,0 +694,7 @@ func (s *PluginState) Snapshot(now time.Time) StateSnapshot {
++// Usage feedback may describe accounts outside the host roster. Keep those
++// observations, but don't schedule work that filterAdmittedAuths will skip.
++func (a CPAAdmissionState) excludesFromRefresh(authID string) bool {
++	_, admitted := a.AuthIDs[authID]
++	return a.Observed && !admitted
++}
++
+@@ -702,0 +710,3 @@ func (s *PluginState) DueAccounts(now time.Time) []AccountState {
++		if s.cpaAdmission.excludesFromRefresh(account.AuthID) {
++			continue
++		}
+@@ -740,0 +751,3 @@ func (s *PluginState) NextRefreshDueAt(now time.Time) time.Time {
++		if s.cpaAdmission.excludesFromRefresh(account.AuthID) {
++			continue
++		}
