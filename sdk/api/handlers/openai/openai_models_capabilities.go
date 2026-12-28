@@ -9,8 +9,10 @@ import (
 	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	translatorcommon "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/common"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/api/handlers"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/modelcatalog"
 )
 
 const openAIGuidePath = "/v1/guide"
@@ -56,9 +58,20 @@ func (h *OpenAIAPIHandler) enrichOpenAIModelCapabilities(item map[string]any, in
 	if reasoning := openAIModelReasoning(info); reasoning != nil {
 		item["reasoning"] = reasoning
 	}
+	if tiers := openAIModelServiceTiers(info); len(tiers) > 0 {
+		item["service_tiers"] = tiers
+	}
 	if imageGen := openAIModelImageGeneration(id, endpoints); imageGen != nil {
 		item["image_generation"] = imageGen
 	}
+}
+
+// openAIModelServiceTiers drops catalog tiers that request translation would strip,
+// so every listed ID reaches the upstream unchanged.
+func openAIModelServiceTiers(info *registry.ModelInfo) []modelcatalog.CodexServiceTier {
+	return slices.DeleteFunc(info.ServiceTiers, func(tier modelcatalog.CodexServiceTier) bool {
+		return translatorcommon.NormalizeCodexServiceTier(ojson.Result{Type: ojson.String, Str: tier.ID}) != tier.ID
+	})
 }
 
 func openAIModelImageGeneration(id string, endpoints []string) map[string]any {
@@ -289,10 +302,11 @@ func (h *OpenAIAPIHandler) OpenAIGuide(c *gin.Context) {
 				"fields": []string{
 					"id", "object", "created", "owned_by", "display_name",
 					"context_length", "max_completion_tokens",
-					"modalities", "supported_endpoints", "preferred_endpoint", "reasoning", "image_generation",
+					"modalities", "supported_endpoints", "preferred_endpoint", "reasoning", "service_tiers", "image_generation",
 				},
 				"preferred_endpoint": "Recommended public protocol when authorized routes agree. Choose the operation using supported_endpoints.",
 				"reasoning":          "Optional levels, min_budget, max_budget, zero_allowed, adaptive. Adaptive effort and budgets can coexist.",
+				"service_tiers":      "Optional speed tiers {id, name, description} that every authorized route accepts. Send an id as the top-level service_tier. Omit service_tier for ordinary service.",
 				"access":             "Only authorized routes contribute. Hidden detail IDs return 404. Forbidden requests return 403 model_access_denied.",
 				"validation":         "Echo the ETag verbatim in If-None-Match on GET /v1/models. A 304 retains the cached catalog for this key.",
 				"rule":               "Always check supported_endpoints before calling a model; specialized models only accept their listed endpoints.",
@@ -326,6 +340,7 @@ func (h *OpenAIAPIHandler) OpenAIGuide(c *gin.Context) {
 	b.WriteString("- `context_length`, `max_completion_tokens`: token limits when known.\n")
 	b.WriteString("- `modalities`: `{input, output}` modalities (e.g. `text`, `image`).\n")
 	b.WriteString("- `reasoning`: supported thinking `levels` (and/or `min_budget`/`max_budget`, `zero_allowed`). `adaptive: true` indicates adaptive effort support, which can coexist with budgets.\n")
+	b.WriteString("- `service_tiers`: optional speed tiers `{id, name, description}` that every authorized route accepts. Send an `id` as the top-level `service_tier`, or omit `service_tier` for ordinary service.\n")
 	b.WriteString("- `image_generation`: for image models, supported `sizes`, `aspect_ratios`, `qualities`, `backgrounds`, `output_formats`, `output_compression`, `moderation`, `input_fidelity`, `response_formats`, `partial_images`, `streaming`, `edit_mask`, and `multi_image_edits`.\n\n")
 	b.WriteString("## Reasoning Controls & Translation\n\n")
 	b.WriteString("- Any model listing `/v1/chat/completions`, `/v1/responses`, and `/v1/messages` can be called via whichever protocol your client prefers.\n")

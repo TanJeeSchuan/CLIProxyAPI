@@ -53,6 +53,13 @@ func CodexClientModelThinkingLevels(slug string) []string {
 	return modelsCatalogStore.codex.ThinkingLevels(slug)
 }
 
+// CodexClientModelServiceTiers returns a copy of the template's optional service tiers.
+func CodexClientModelServiceTiers(slug string) []modelcatalog.CodexServiceTier {
+	modelsCatalogStore.mu.RLock()
+	defer modelsCatalogStore.mu.RUnlock()
+	return modelsCatalogStore.codex.ServiceTiers(slug)
+}
+
 // loadCodexClientModelsFromBytes reports whether registered Codex models need refreshing.
 func loadCodexClientModelsFromBytes(data []byte, source string) (bool, error) {
 	client, err := modelcatalog.ParseCodexClientModels(data)

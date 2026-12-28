@@ -31,6 +31,26 @@ func TestParseCodexClientModelsRejectsInvalidEffortUpdates(t *testing.T) {
 	}
 }
 
+func TestCodexServiceTiersSkipMalformedEntries(t *testing.T) {
+	doc := ojson.NewDocString(testCodexClientModels)
+	if err := doc.SetRaw("models.0.service_tiers", `[{"id":"priority","name":"Fast","description":"2x"},{"id":" "},{"name":"No ID"},{"id":7},"priority",{"id":"plain","name":1}]`); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := ParseCodexClientModels(doc.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []CodexServiceTier{{ID: "priority", Name: "Fast", Description: "2x"}, {ID: "plain"}}
+	got := catalog.ServiceTiers(" EXAMPLE ")
+	if !slices.Equal(got, want) {
+		t.Fatalf("ServiceTiers() = %+v, want %+v", got, want)
+	}
+	got[0].ID = "changed"
+	if !slices.Equal(catalog.ServiceTiers("example"), want) {
+		t.Fatal("mutating returned tiers changed the catalog")
+	}
+}
+
 type testPlanModel struct {
 	id      string
 	enabled bool

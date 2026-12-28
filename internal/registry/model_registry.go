@@ -4,6 +4,7 @@
 package registry
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	misc "github.com/router-for-me/CLIProxyAPI/v8/internal/misc"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/modelcatalog"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -41,6 +43,8 @@ type NativeCapabilities struct {
 // ModelInfo represents information about an available model
 type ModelInfo struct {
 	PreferredEndpoint string `json:"-"`
+	// ServiceTiers is set by AvailableRoutes from the Codex client catalog.
+	ServiceTiers []modelcatalog.CodexServiceTier `json:"-"`
 	// ID is the unique identifier for the model
 	ID string `json:"id"`
 	// SourceModelID identifies the provider model behind this published route.
@@ -2452,6 +2456,9 @@ func (r *ModelRegistry) AvailableRoutes(allow func(clientID, modelID string) boo
 						route.PreferredEndpoint = "/v1/chat/completions"
 					}
 				}
+			}
+			if r.clientProviders[client] == "codex" {
+				route.ServiceTiers = CodexClientModelServiceTiers(cmp.Or(route.MetadataModelID, route.ID))
 			}
 			routes = append(routes, route)
 		}

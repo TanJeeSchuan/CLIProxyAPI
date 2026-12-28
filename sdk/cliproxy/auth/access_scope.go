@@ -10,6 +10,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/modelcatalog"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
 
@@ -114,6 +115,9 @@ func (m *Manager) CatalogModels(scope *access.Scope) []*registry.ModelInfo {
 			if current.PreferredEndpoint != info.PreferredEndpoint {
 				current.PreferredEndpoint = ""
 			}
+			current.ServiceTiers = slices.DeleteFunc(current.ServiceTiers, func(tier modelcatalog.CodexServiceTier) bool {
+				return !slices.Contains(info.ServiceTiers, tier)
+			})
 			current.ContextLength = min(current.ContextLength, info.ContextLength)
 			current.MaxContextLength = 0
 			current.MaxCompletionTokens = min(current.MaxCompletionTokens, info.MaxCompletionTokens)
