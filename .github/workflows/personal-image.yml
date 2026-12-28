@@ -1,13 +1,16 @@
 name: personal-image
 
 # Builds, vets, and tests the personal patch stack, then builds and pushes the image on branch personal.
-# Push to personal-check (or personal-check/<name>) to verify changes in CI without publishing or deploying an image.
+# Pull requests to personal and pushes to personal-check (or personal-check/<name>) run the checks without publishing an image.
+# This is the fork's only enabled workflow. Upstream's are disabled in the repository settings, not deleted, so rebases stay clean.
 on:
   push:
     branches:
       - personal
       - personal-check
       - 'personal-check/**'
+  pull_request:
+    branches: [personal]
   workflow_dispatch:
 
 permissions:
