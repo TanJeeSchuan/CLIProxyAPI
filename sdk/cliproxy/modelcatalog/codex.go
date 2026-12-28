@@ -10,12 +10,20 @@ import (
 	"github.com/MoeForge/moego/json"
 )
 
+// CodexServiceTier is an optional speed tier. A client selects it by sending ID as service_tier.
+type CodexServiceTier struct {
+	ID          string `json:"id"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
 // CodexClientModels is an immutable index of one Codex client catalog.
 // Its zero value provides no defaults.
 type CodexClientModels struct {
 	responsesLite  map[string]bool
 	thinkingLevels map[string][]string
 	effortUpdates  map[string]bool
+	serviceTiers   map[string][]CodexServiceTier
 }
 
 // ParseCodexClientModels validates the client templates and indexes their capabilities.
@@ -33,6 +41,7 @@ func ParseCodexClientModels(data []byte) (CodexClientModels, error) {
 		responsesLite:  make(map[string]bool, len(payload.Models)),
 		thinkingLevels: make(map[string][]string, len(payload.Models)),
 		effortUpdates:  make(map[string]bool, len(payload.Models)),
+		serviceTiers:   make(map[string][]CodexServiceTier, len(payload.Models)),
 	}
 	for i, model := range payload.Models {
 		slug, err := requiredCodexClientModelString(model, "slug")
@@ -55,6 +64,7 @@ func ParseCodexClientModels(data []byte) (CodexClientModels, error) {
 		index.effortUpdates[slug] = supported
 		key := strings.ToLower(slug)
 		index.thinkingLevels[key] = levels
+		index.serviceTiers[key] = parseCodexServiceTiers(model)
 		if lite, _ := model["use_responses_lite"].(bool); lite {
 			index.responsesLite[key] = true
 		}
@@ -120,6 +130,28 @@ func (c CodexClientModels) UsesResponsesLite(slug string) bool {
 // ThinkingLevels returns a private copy of the template's reasoning levels.
 func (c CodexClientModels) ThinkingLevels(slug string) []string {
 	return slices.Clone(c.thinkingLevels[strings.ToLower(strings.TrimSpace(slug))])
+}
+
+// ServiceTiers returns a private copy of the template's optional service tiers.
+func (c CodexClientModels) ServiceTiers(slug string) []CodexServiceTier {
+	return slices.Clone(c.serviceTiers[strings.ToLower(strings.TrimSpace(slug))])
+}
+
+// Tiers are optional metadata, so a malformed entry is skipped instead of rejecting the catalog.
+func parseCodexServiceTiers(model map[string]any) []CodexServiceTier {
+	raw, _ := model["service_tiers"].([]any)
+	var tiers []CodexServiceTier
+	for _, value := range raw {
+		tier, _ := value.(map[string]any)
+		id, err := requiredCodexClientModelString(tier, "id")
+		if err != nil {
+			continue
+		}
+		name, _ := tier["name"].(string)
+		description, _ := tier["description"].(string)
+		tiers = append(tiers, CodexServiceTier{ID: id, Name: name, Description: description})
+	}
+	return tiers
 }
 
 func validateCodexClientModel(model map[string]any) ([]string, error) {
